@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { Box, Typography, Grid, Chip, Pagination } from '@mui/material';
+import { Box, Typography, Grid, Chip, Pagination, Dialog, DialogTitle, DialogContent, DialogActions, Button, IconButton, Tooltip } from '@mui/material';
 import {
-  ArrowBackRounded, DomainRounded, LayersRounded,
+  DeleteRounded, ArrowBackRounded, DomainRounded, LayersRounded,
   CameraAltRounded, AddRounded,
   EditRounded,
 } from '@mui/icons-material';
@@ -28,6 +28,8 @@ export default function ProjectDetailPage() {
   const hasAdminRole = isAdmin(currentUser);
   const [towerPage, setTowerPage] = useState(1);
   const [areasOpen, setAreasOpen] = useState(false);
+  const [removeAreaId, setRemoveAreaId] = useState<string | null>(null);
+  const deleteTower = useWorkflowStore(s => s.deleteTower);
 
   const project = getProjectById(projects, projectId ?? '');
 
@@ -191,11 +193,24 @@ export default function ProjectDetailPage() {
             {areaContainers.map(area => {
               const areaFloors = projectFloors.filter(f => f.towerId === area.id);
               return (
+                <Box key={area.id} sx={{ position: 'relative' }}>
+                {hasAdminRole && (
+                  <Tooltip title={`Remove ${area.name}`}>
+                    <IconButton
+                      size="small"
+                      aria-label={`Remove ${area.name}`}
+                      data-testid={`remove-area-${area.areaKind}`}
+                      onClick={() => setRemoveAreaId(area.id)}
+                      sx={{ position: 'absolute', top: 6, right: 6, zIndex: 1, width: 24, height: 24, color: colors.textMuted, '&:hover': { color: '#ef4444', backgroundColor: 'rgba(239,68,68,0.1)' } }}
+                    >
+                      <DeleteRounded sx={{ fontSize: 14 }} />
+                    </IconButton>
+                  </Tooltip>
+                )}
                 <Box
-                  key={area.id}
                   component={Link}
                   to={`/projects/${project.id}/towers/${area.id}`}
-                  sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', p: 1.25, borderRadius: '12px', backgroundColor: colors.card, boxShadow: '0 2px 8px rgba(15,23,42,0.05)', textDecoration: 'none', transition: `all ${motion.durationNormal}`, '&:hover': { boxShadow: '0 8px 32px rgba(15,23,42,0.10)', transform: 'translateY(-2px)' } }}
+                  sx={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', p: 1.25, borderRadius: '12px', backgroundColor: colors.card, boxShadow: '0 2px 8px rgba(15,23,42,0.05)', textDecoration: 'none', transition: `all ${motion.durationNormal}`, '&:hover': { boxShadow: '0 8px 32px rgba(15,23,42,0.10)', transform: 'translateY(-2px)' } }}
                 >
                   <Box sx={{ width: 40, height: 40, borderRadius: '10px', background: project.gradient, display: 'flex', alignItems: 'center', justifyContent: 'center', mb: 1 }}>
                     <LayersRounded sx={{ color: '#fff', fontSize: 18 }} />
@@ -205,11 +220,31 @@ export default function ProjectDetailPage() {
                     {areaFloors.length} area{areaFloors.length === 1 ? '' : 's'}
                   </Typography>
                 </Box>
+                </Box>
               );
             })}
           </Box>
         </Box>
       )}
+
+      <Dialog open={!!removeAreaId} onClose={() => setRemoveAreaId(null)} slotProps={{ paper: { sx: { borderRadius: '16px', width: { xs: 'calc(100% - 32px)', sm: 'auto' }, minWidth: { xs: 0, sm: 360 }, m: { xs: 2, sm: 4 } } } }}>
+        <DialogTitle sx={{ fontSize: '1rem', fontWeight: 700, color: colors.textStrong }}>Remove {areaContainers.find(a => a.id === removeAreaId)?.name}</DialogTitle>
+        <DialogContent>
+          <Typography sx={{ fontSize: '0.9rem', color: colors.textMuted }}>
+            This removes <strong style={{ color: colors.textStrong }}>{areaContainers.find(a => a.id === removeAreaId)?.name}</strong> and
+            all of its areas, along with their captures and tours. You can add it back later with Add Non-Tower Areas.
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 3, gap: 1 }}>
+          <Button onClick={() => setRemoveAreaId(null)} sx={{ borderRadius: '8px', textTransform: 'none', color: colors.textMuted }}>Cancel</Button>
+          <Button
+            data-testid="remove-area-confirm"
+            onClick={() => { if (removeAreaId) deleteTower(removeAreaId); setRemoveAreaId(null); }}
+            variant="contained"
+            sx={{ borderRadius: '8px', textTransform: 'none', backgroundColor: '#ef4444', boxShadow: 'none', '&:hover': { backgroundColor: '#dc2626' } }}
+          >Remove</Button>
+        </DialogActions>
+      </Dialog>
 
       <NonTowerAreasDialog projectId={project.id} open={areasOpen} onClose={() => setAreasOpen(false)} />
     </Box>
