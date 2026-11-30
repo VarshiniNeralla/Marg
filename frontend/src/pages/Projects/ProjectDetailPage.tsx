@@ -47,7 +47,9 @@ export default function ProjectDetailPage() {
     a.name.localeCompare(b.name, undefined, { numeric: true })
   );
   const projectTowers  = allContainers.filter(t => !isAreaContainer(t));
-  const areaContainers = allContainers.filter(isAreaContainer);
+  const areaOrder = { clubhouse: 0, podium: 1, common: 2 } as const;
+  const areaContainers = allContainers.filter(isAreaContainer)
+    .sort((a, b) => areaOrder[a.areaKind as keyof typeof areaOrder] - areaOrder[b.areaKind as keyof typeof areaOrder]);
   const projectTowerIds  = new Set(allContainers.map(t => t.id));
   const projectFloors    = floors.filter(f => projectTowerIds.has(f.towerId));
   const projectFloorIds  = new Set(projectFloors.map(f => f.id));

@@ -385,7 +385,7 @@ interface WorkflowState {
   archiveProject: (id: string) => void;
 
   // ── Towers ──
-  createTower: (projectId: string, name: string, floors?: number, areaKind?: 'clubhouse' | 'common') => string;
+  createTower: (projectId: string, name: string, floors?: number, areaKind?: 'clubhouse' | 'podium' | 'common') => string;
   updateTower: (id: string, patch: Partial<MockTower>) => void;
   deleteTower: (id: string) => void;
 
