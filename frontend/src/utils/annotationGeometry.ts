@@ -8,7 +8,8 @@ export type ShapeKind = 'rect' | 'ellipse' | 'arrow' | 'pen';
 export type AnnotationSpace = 'sphere' | 'flat';
 
 export interface Shape { kind: ShapeKind; color: string; points: Pt[] }
-export interface Annotation { space: AnnotationSpace; focus?: Pt; shapes: Shape[] }
+/** frame "image": a 360 drawing's points are (u, v) fractions of the picture itself (see annotationFrame.ts); without it they are viewer yaw/pitch degrees (older notes). */
+export interface Annotation { space: AnnotationSpace; frame?: "image"; focus?: Pt; shapes: Shape[] }
 
 export const ANNOTATION_COLORS = ['#ef4444', '#f59e0b', '#22c55e', '#3b82f6', '#a855f7', '#ffffff'] as const;
 export const DEFAULT_ANNOTATION_COLOR = ANNOTATION_COLORS[0];

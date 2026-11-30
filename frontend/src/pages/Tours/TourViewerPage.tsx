@@ -21,6 +21,8 @@ import AnnotationLayer, { type LayerNote } from '@/features/reviewNotes/Annotati
 import ReviewNotesPanel, { type DraftAnnotation } from '@/features/reviewNotes/ReviewNotesPanel';
 import { useReviewNotes, noteErrorMessage } from '@/features/reviewNotes/useReviewNotes';
 import { DEFAULT_ANNOTATION_COLOR, type Annotation } from '@/utils/annotationGeometry';
+import { imageToWorld, type FrameViewer } from '@/utils/annotationFrame';
+import { mediaKey } from '@store/offlinePack';
 import type { ReviewNote } from '@/services/reviewNoteService';
 import ComparePanoramas from '@/features/tours/ComparePanoramas';
 import { pickBeforeAfter, pickWithLatest, type CompareView } from '@/utils/tourCompare';
@@ -611,6 +613,9 @@ function PanoramaViewer({ panoramaUrl, autoRotate, hotspots, onHotspotClick, pan
   const [overlayViewer, setOverlayViewer] = useState<import('@photo-sphere-viewer/core').Viewer | null>(null);
   const onViewerChangeRef = useRef(onViewerChange);
   onViewerChangeRef.current = onViewerChange;
+  // The picture's address carries a login token and a signature that change every time the data is refreshed. The
+  // viewer must follow the FILE, not the address: rebuilding it for a new signature throws away the view and the drawings.
+  const urlKey = mediaKey(panoramaUrl) ?? panoramaUrl;
   const flatImgRef = useRef<HTMLImageElement>(null);
   const flatHostRef = useRef<HTMLDivElement>(null);
   const [flatBox, setFlatBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
@@ -646,7 +651,8 @@ function PanoramaViewer({ panoramaUrl, autoRotate, hotspots, onHotspotClick, pan
     img.onerror = () => { if (!cancelled) { setError(true); setLoading(false); } };
     img.src = panoramaUrl;
     return () => { cancelled = true; };
-  }, [panoramaUrl]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [urlKey]);
 
   const is360 = projection === 'equirectangular' || projection === 'dualfisheye';
   useEffect(() => { onProjectionChange?.(projection); }, [projection, onProjectionChange]);
@@ -796,7 +802,8 @@ function PanoramaViewer({ panoramaUrl, autoRotate, hotspots, onHotspotClick, pan
       setOverlayViewer(null);
       onViewerChangeRef.current?.(null);
     };
-  }, [panoramaUrl, projection, is360, panoOrientation]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [urlKey, projection, is360, panoOrientation]);
 
   // Flat photos: keep the drawing layer exactly over the visible image (it is centred with spare room around it).
   useEffect(() => {
@@ -814,7 +821,8 @@ function PanoramaViewer({ panoramaUrl, autoRotate, hotspots, onHotspotClick, pan
     ro.observe(host); ro.observe(img);
     img.addEventListener('load', measure);
     return () => { ro.disconnect(); img.removeEventListener('load', measure); };
-  }, [projection, panoramaUrl]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projection, urlKey]);
 
   // Drive the official AutorotatePlugin from the toolbar button.
   // (Previous custom RAF + before-rotate pause fought itself: each programmatic
@@ -833,7 +841,7 @@ function PanoramaViewer({ panoramaUrl, autoRotate, hotspots, onHotspotClick, pan
       } catch { /* viewer tearing down */ }
     });
     return () => { cancelled = true; };
-  }, [autoRotate, loading, panoramaUrl]);
+  }, [autoRotate, loading, urlKey]);
 
   if (error) {
     return (
@@ -1208,10 +1216,27 @@ export default function TourViewerPage() {
 
   const effectiveSnapId = validActiveSnapId ?? (pinTimeline.length > 0 ? pinTimeline[pinTimeline.length - 1].id : '');
 
+  const resolvePanorama = useCallback((captureId: string): string | null => {
+    const cap = captures.find(c => c.id === captureId) as (MockCapture & Record<string, unknown>) | undefined;
+    if (!cap) return null;
+    const mediaAssets = (cap.mediaAssets as CaptureMediaAsset[] | undefined) ?? [];
+    return resolveCapturePanoramaUrl(mediaAssets, cap);
+  }, [captures]);
+
+  // The photo on screen, and the capture it IS. The timeline, the review notes and the photo's orientation all refer
+  // to one capture, so they must agree with the picture: by default that is the latest visit (what the date picker
+  // says is selected). It used to be the capture stored in the published stop, which can be an older visit, so notes
+  // saved against the latest visit were drawn over a different picture.
+  const timelinePanoramaUrl = effectiveSnapId ? resolvePanorama(effectiveSnapId) : null;
+  const shownPanoramaUrl = panoramaOverride ?? timelinePanoramaUrl ?? latestPanoramaUrl;
+  const shownCaptureId = (panoramaOverride || timelinePanoramaUrl)
+    ? effectiveSnapId
+    : (currentStep?.captureId ?? tour?.captureId ?? '');
+
   // ── Review notes: comments and drawings on the photo being viewed ───────────
   const canWriteNotes = isManager(user);
   const reviewNotes = useReviewNotes(tourId);
-  const noteCaptureId = effectiveSnapId || currentStep?.captureId || '';
+  const noteCaptureId = shownCaptureId;
   const captureNotes = useMemo(() => reviewNotes.notes.filter(n => n.captureId === noteCaptureId), [reviewNotes.notes, noteCaptureId]);
   const openNotesOnTour = useMemo(() => reviewNotes.notes.filter(n => !n.resolved).length, [reviewNotes.notes]);
   const [panoViewer, setPanoViewer] = useState<import('@photo-sphere-viewer/core').Viewer | null>(null);
@@ -1237,7 +1262,12 @@ export default function TourViewerPage() {
       if (draft.shapes.length && noteSpace) {
         // focus the middle of the first shape so "show on photo" lands on it
         const pts = draft.shapes[0].points;
-        annotation = { space: noteSpace, focus: pts[Math.floor(pts.length / 2)] ?? pts[0], shapes: draft.shapes };
+        // A 360 drawing is saved in the picture's own frame (frame "image"), so it stays on the same spot of the photo
+        // for every viewer, whatever pose or starting view their sphere viewer happens to use.
+        annotation = {
+          space: noteSpace, ...(noteSpace === 'sphere' ? { frame: 'image' as const } : {}),
+          focus: pts[Math.floor(pts.length / 2)] ?? pts[0], shapes: draft.shapes,
+        };
       }
       const note = await reviewNotes.create.mutateAsync({ captureId: noteCaptureId, text, annotation });
       setDraft(d => ({ ...d, active: false, tool: 'move', shapes: [] }));
@@ -1250,8 +1280,11 @@ export default function TourViewerPage() {
   }, [noteCaptureId, noteSpace, draft.shapes, reviewNotes.create]);
   const showNoteOnPhoto = useCallback((note: ReviewNote) => {
     setSelectedNoteId(note.id);
-    const focus = note.annotation?.focus;
-    if (!focus || note.annotation?.space !== 'sphere' || !panoViewer) return;
+    const saved = note.annotation?.focus;
+    if (!saved || note.annotation?.space !== 'sphere' || !panoViewer) return;
+    // older notes keep viewer yaw/pitch; newer ones keep a spot on the picture, which the viewer converts
+    const focus = note.annotation?.frame === 'image' ? imageToWorld(panoViewer as unknown as FrameViewer, saved) : saved;
+    if (!focus) return;
     try { void panoViewer.animate({ yaw: (focus[0] * Math.PI) / 180, pitch: (focus[1] * Math.PI) / 180, speed: '30rpm' }); } catch { /* viewer is gone */ }
   }, [panoViewer]);
 
@@ -1295,13 +1328,6 @@ export default function TourViewerPage() {
     }
   }, [jump, noteCaptureId, reviewNotes.notes, panoViewer, showNoteOnPhoto]);
 
-  const resolvePanorama = useCallback((captureId: string): string | null => {
-    const cap = captures.find(c => c.id === captureId) as (MockCapture & Record<string, unknown>) | undefined;
-    if (!cap) return null;
-    const mediaAssets = (cap.mediaAssets as CaptureMediaAsset[] | undefined) ?? [];
-    return resolveCapturePanoramaUrl(mediaAssets, cap);
-  }, [captures]);
-
   const orderedComparePreview = useMemo(() => {
     const idA = compareIds[0] && timelineIds.has(compareIds[0]) ? compareIds[0] : null;
     const idB = compareIds[1] && timelineIds.has(compareIds[1]) ? compareIds[1] : null;
@@ -1335,11 +1361,12 @@ export default function TourViewerPage() {
     return gpanoFromStitch(mediaAssets[0]?.stitch);
   }, [captures]);
 
-  const activeCaptureId = validActiveSnapId ?? currentStep?.captureId ?? tour?.captureId ?? '';
-  const panoOrientation = useMemo(
-    () => (activeCaptureId ? resolveGpanoOrientation(activeCaptureId) : DEFAULT_GPANO_ORIENTATION),
-    [activeCaptureId, resolveGpanoOrientation],
-  );
+  // Orientation of the photo that is on screen. Compared by value: it is rebuilt from the captures list, which changes
+  // all the time (uploads, syncs); a fresh object each time would rebuild the 360 viewer and throw the view away.
+  const orientationNow = shownCaptureId ? resolveGpanoOrientation(shownCaptureId) : DEFAULT_GPANO_ORIENTATION;
+  const orientationKey = JSON.stringify(orientationNow);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const panoOrientation = useMemo(() => orientationNow, [orientationKey]);
 
   // The two captures shown side by side for the chosen view (null for "one date").
   const sideBySide = useMemo(() => {
@@ -1659,9 +1686,9 @@ export default function TourViewerPage() {
       backgroundColor: '#0f1929',
       '& .psv-container': { borderRadius: fullscreen ? 0 : { xs: '16px', md: '20px' } },
     }}>
-      {panoramaUrl ? (
+      {shownPanoramaUrl ? (
         <PanoramaViewer
-          panoramaUrl={panoramaUrl}
+          panoramaUrl={shownPanoramaUrl}
           tourId={tourId ?? ''}
           autoRotate={autoRotate}
           onAutoRotateChange={setAutoRotate}

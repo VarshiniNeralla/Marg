@@ -28,20 +28,21 @@ def clean_text(value: Any, *, required: bool) -> str:
     return text
 
 
-def _pair(raw: Any, space: str) -> list[float]:
+def _pair(raw: Any, space: str, frame: str | None = None) -> list[float]:
     try:
         a, b = float(raw[0]), float(raw[1])
     except (TypeError, ValueError, IndexError, KeyError):
         raise ValidationException("An annotation point is not valid")
     if not (math.isfinite(a) and math.isfinite(b)):
         raise ValidationException("An annotation point is not valid")
-    if space == "flat":
+    if space == "flat" or frame == "image":
+        # a fraction across and down the picture itself (a flat photo, or the image frame of a 360 photo)
         a, b = min(max(a, 0.0), 1.0), min(max(b, 0.0), 1.0)
     else:
         # degrees: yaw wraps around, pitch is limited to straight down/up
         a = ((a + 180.0) % 360.0) - 180.0
         b = min(max(b, -90.0), 90.0)
-    return [round(a, 4), round(b, 4)]
+    return [round(a, 6) if frame == "image" else round(a, 4), round(b, 6) if frame == "image" else round(b, 4)]
 
 
 def clean_shapes(raw: Any) -> dict[str, Any] | None:
@@ -53,6 +54,9 @@ def clean_shapes(raw: Any) -> dict[str, Any] | None:
     space = raw.get("space")
     if space not in SPACES:
         raise ValidationException("The annotation is not valid")
+    # "image": points are fractions across and down the 360 picture itself, so they stay on the same spot whatever
+    # pose or starting view a viewer uses. Older notes have no frame: their points are viewer yaw/pitch degrees.
+    frame = "image" if space == "sphere" and raw.get("frame") == "image" else None
     shapes_in = raw.get("shapes") or []
     if not isinstance(shapes_in, list):
         raise ValidationException("The annotation is not valid")
@@ -72,11 +76,13 @@ def clean_shapes(raw: Any) -> dict[str, Any] | None:
         shapes.append({
             "kind": item["kind"],
             "color": color,
-            "points": [_pair(p, space) for p in pts],
+            "points": [_pair(p, space, frame) for p in pts],
         })
 
     focus = raw.get("focus")
     out: dict[str, Any] = {"space": space, "shapes": shapes}
+    if frame:
+        out["frame"] = frame
     if focus is not None:
-        out["focus"] = _pair(focus, space)
+        out["focus"] = _pair(focus, space, frame)
     return out
