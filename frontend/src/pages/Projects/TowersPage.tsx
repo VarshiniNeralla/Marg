@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { Box, Typography, Dialog, DialogTitle, DialogContent, DialogActions, TextField, Button, Tooltip, IconButton, Pagination, FormControlLabel, Switch } from '@mui/material';
 import { layoutFloors, layoutSummary, normalizeLayout, MAX_ABOVE, MAX_BASEMENTS } from '@/utils/floorNaming';
+import { isAreaContainer, PODIUM_BASE, TERRACE_NUMBER } from '@/utils/nonTowerAreas';
 import { ArrowBackRounded, AddRounded, DomainRounded, DeleteRounded, EditRounded } from '@mui/icons-material';
 import { colors, motion } from '@theme/tokens';
 import { useWorkflowStore } from '@store/workflowStore';
@@ -25,13 +26,13 @@ export default function TowersPage() {
   const hasAdminRole = isAdmin(user);
 
   const project      = getProjectById(projects, projectId ?? '');
-  const projectTowers = [...getTowersByProject(towers, projectId ?? '')].sort((a, b) =>
+  const projectTowers = [...getTowersByProject(towers, projectId ?? '')].filter(t => !isAreaContainer(t)).sort((a, b) =>
     a.name.localeCompare(b.name, undefined, { numeric: true })
   );
 
   // ── Add dialog state ──────────────────────────────────────────────────────
   const [addOpen, setAddOpen] = useState(false);
-  const [addForm, setAddForm] = useState({ name: '', basements: '0', ground: true, above: '14' });
+  const [addForm, setAddForm] = useState({ name: '', basements: '0', ground: true, above: '14', terrace: true });
   const addLayout = normalizeLayout({
     basements: Number(addForm.basements), ground: addForm.ground, above: Number(addForm.above),
   });
@@ -62,12 +63,15 @@ export default function TowersPage() {
     for (const f of addFloorList) {
       createFloor(towerId, f.number, f.label);
     }
-    setAddForm({ name: '', basements: '0', ground: true, above: '14' });
+    // every tower has its own terrace
+    if (addForm.terrace) createFloor(towerId, TERRACE_NUMBER, 'Terrace');
+    setAddForm({ name: '', basements: '0', ground: true, above: '14', terrace: true });
     setAddOpen(false);
   }
 
   function openEdit(tower: typeof projectTowers[0]) {
-    const actualFloorCount = floors.filter(f => f.towerId === tower.id).length;
+    // podium, terrace and other non-tower areas are managed from "Add Non-Tower Areas", not counted here
+    const actualFloorCount = floors.filter(f => f.towerId === tower.id && f.number < PODIUM_BASE).length;
     setEditTarget(tower.id);
     setEditForm({ name: tower.name, floors: String(actualFloorCount), description: tower.description ?? '' });
   }
@@ -76,7 +80,7 @@ export default function TowersPage() {
     if (!editTarget || !editForm.name.trim()) return;
     const newCount = Math.max(0, Number(editForm.floors) || 0);
     const tower    = projectTowers.find(t => t.id === editTarget);
-    const existing = floors.filter(f => f.towerId === editTarget).sort((a, b) => a.number - b.number);
+    const existing = floors.filter(f => f.towerId === editTarget && f.number < PODIUM_BASE).sort((a, b) => a.number - b.number);
     const oldCount = existing.length;
 
     if (newCount > oldCount) {
@@ -239,6 +243,10 @@ export default function TowersPage() {
           <FormControlLabel
             control={<Switch checked={addForm.ground} onChange={e => setAddForm(f => ({ ...f, ground: e.target.checked }))} />}
             label="Has a ground floor"
+          />
+          <FormControlLabel
+            control={<Switch checked={addForm.terrace} onChange={e => setAddForm(f => ({ ...f, terrace: e.target.checked }))} />}
+            label="Tower terrace"
           />
           <Box sx={{ px: 1.5, py: 1.25, borderRadius: '10px', backgroundColor: colors.primarySoft }} data-testid="tower-layout-preview">
             <Typography sx={{ fontSize: '0.8125rem', fontWeight: 700, color: colors.textStrong }}>

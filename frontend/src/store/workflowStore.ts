@@ -385,7 +385,7 @@ interface WorkflowState {
   archiveProject: (id: string) => void;
 
   // ── Towers ──
-  createTower: (projectId: string, name: string, floors?: number) => string;
+  createTower: (projectId: string, name: string, floors?: number, areaKind?: 'clubhouse' | 'common') => string;
   updateTower: (id: string, patch: Partial<MockTower>) => void;
   deleteTower: (id: string) => void;
 
@@ -1412,10 +1412,10 @@ export const useWorkflowStore = create<WorkflowState>()(
   },
 
   // ── Towers ────────────────────────────────────────────────────────────────
-  createTower(projectId, name, floorCount = 0) {
+  createTower(projectId, name, floorCount = 0, areaKind) {
     const id = get().nextId('t');
     set(s => ({
-      towers: [...s.towers, { id, projectId, name, floors: floorCount, rooms: 0, captures: 0, progress: 0, description: '', status: 'pending' }],
+      towers: [...s.towers, { id, projectId, name, floors: floorCount, rooms: 0, captures: 0, progress: 0, description: '', status: 'pending', ...(areaKind ? { areaKind } : {}) }],
       projects: s.projects.map(p => p.id === projectId ? { ...p, towers: p.towers + 1, lastUpdated: 'Just now' } : p),
     }));
     const tower = get().towers.find(t => t.id === id);
