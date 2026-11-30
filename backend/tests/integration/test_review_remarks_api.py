@@ -1,0 +1,116 @@
+"""Reviews tab: what a manager writes and draws on a tour photo is readable, unchanged, by admins and the engineer."""
+import pytest
+from bson import ObjectId
+
+from tests.conftest import ORG_ID, _make_user_doc, auth_headers, make_access_token
+
+LIST = "/api/v1/review-notes"
+
+# A drawing in 360-photo coordinates (degrees): it must come back exactly as it was saved.
+SPHERE = {
+    "space": "sphere",
+    "focus": [42.5, -10.25],
+    "shapes": [
+        {"kind": "rect", "color": "#ef4444", "points": [[40.0, -12.0], [45.0, -12.0], [45.0, -8.5], [40.0, -8.5], [40.0, -12.0]]},
+        {"kind": "arrow", "color": "#f59e0b", "points": [[10.5, 3.25], [20.75, -4.5]]},
+    ],
+}
+
+
+async def _user(mock_db, role, email, name):
+    uid = str(ObjectId())
+    await mock_db.users.insert_one(_make_user_doc(uid, ORG_ID, role=role, email=email, name=name))
+    return uid, auth_headers(make_access_token(uid, ORG_ID, role=role))
+
+
+async def _tour(mock_db, tid, owner, room="Master Bedroom"):
+    await mock_db.tours.insert_one({
+        "_id": tid, "id": tid, "orgId": ORG_ID, "roomName": room, "projectName": "Apas", "towerName": "Tower 1",
+        "floorLabel": "Floor 3", "uploadedByUserId": owner, "status": "published",
+    })
+
+
+async def _note(client, headers, tour_id, text="Windows not yet installed", annotation=None, capture="cap1"):
+    resp = await client.post(
+        f"/api/v1/tours/{tour_id}/review-notes", headers=headers,
+        json={"captureId": capture, "text": text, "annotation": annotation},
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()["data"]
+
+
+async def _list(client, headers, **params):
+    resp = await client.get(LIST, headers=headers, params=params)
+    assert resp.status_code == 200, resp.text
+    return resp.json()["data"]
+
+
+class TestReviewRemarks:
+    @pytest.mark.asyncio
+    async def test_admin_and_the_owning_engineer_see_the_managers_remarks_and_drawings_exactly_as_saved(self, client, mock_db):
+        _, mgr = await _user(mock_db, "manager", "m@t.com", "Krishna")
+        _, admin = await _user(mock_db, "admin", "a@t.com", "Admin")
+        fe_id, fe = await _user(mock_db, "field_engineer", "fe@t.com", "Field Eng")
+        await _tour(mock_db, "t1", fe_id)
+        await mock_db.captures.insert_one({"_id": "cap1", "id": "cap1", "orgId": ORG_ID, "capturedAt": "2026-11-21T11:44:00Z"})
+        saved = await _note(client, mgr, "t1", "Crack above the window", SPHERE)
+
+        for who in (admin, fe, mgr):
+            data = await _list(client, who)
+            assert data["total"] == 1 and data["counts"] == {"all": 1, "open": 1, "resolved": 0}
+            item = data["items"][0]
+            assert item["id"] == saved["id"] and item["text"] == "Crack above the window"
+            assert item["createdByName"] == "Krishna" and item["resolved"] is False
+            # The drawing is where the manager put it: same space, same focus, same points.
+            assert item["annotation"]["space"] == "sphere"
+            assert item["annotation"]["focus"] == [42.5, -10.25]
+            assert item["annotation"]["shapes"] == SPHERE["shapes"]
+            assert item["shapeCount"] == 2
+            assert item["tour"] == {"id": "t1", "roomName": "Master Bedroom", "towerName": "Tower 1", "projectName": "Apas", "floorLabel": "Floor 3"}
+            assert item["captureId"] == "cap1" and item["capturedAt"] == "2026-11-21T11:44:00Z"
+
+    @pytest.mark.asyncio
+    async def test_an_engineer_does_not_see_remarks_on_someone_elses_tour(self, client, mock_db):
+        _, mgr = await _user(mock_db, "manager", "m@t.com", "Krishna")
+        me_id, me = await _user(mock_db, "field_engineer", "me@t.com", "Me")
+        other_id, _ = await _user(mock_db, "field_engineer", "o@t.com", "Other")
+        await _tour(mock_db, "mine", me_id, room="Kitchen")
+        await _tour(mock_db, "theirs", other_id, room="Balcony")
+        await _note(client, mgr, "mine", "Tiles missing")
+        await _note(client, mgr, "theirs", "Railing missing")
+        data = await _list(client, me)
+        assert [i["text"] for i in data["items"]] == ["Tiles missing"]
+        assert data["counts"]["all"] == 1
+
+    @pytest.mark.asyncio
+    async def test_resolved_filter_counts_and_pages(self, client, mock_db):
+        _, mgr = await _user(mock_db, "manager", "m@t.com", "Krishna")
+        _, admin = await _user(mock_db, "admin", "a@t.com", "Admin")
+        await _tour(mock_db, "t1", "someone")
+        ids = [(await _note(client, mgr, "t1", f"Note {i}"))["id"] for i in range(5)]
+        assert (await client.put(f"/api/v1/review-notes/{ids[0]}", headers=mgr, json={"resolved": True})).status_code == 200
+        assert (await _list(client, admin))["counts"] == {"all": 5, "open": 4, "resolved": 1}
+        assert (await _list(client, admin, status="resolved"))["total"] == 1
+        open_page = await _list(client, admin, status="open", pageSize=3)
+        assert open_page["total"] == 4 and open_page["pages"] == 2 and len(open_page["items"]) == 3
+        assert len((await _list(client, admin, status="open", pageSize=3, page=2))["items"]) == 1
+        assert (await _list(client, admin, status="open", pageSize=3, page=9))["page"] == 2  # out of range -> last page
+
+    @pytest.mark.asyncio
+    async def test_the_list_is_read_only_and_leaves_the_tour_alone(self, client, mock_db):
+        _, mgr = await _user(mock_db, "manager", "m@t.com", "Krishna")
+        _, admin = await _user(mock_db, "admin", "a@t.com", "Admin")
+        await _tour(mock_db, "t1", "someone")
+        await _note(client, mgr, "t1")
+        before = await mock_db.tours.find_one({"_id": "t1"})
+        await _list(client, admin)
+        assert await mock_db.tours.find_one({"_id": "t1"}) == before
+        # An admin reads remarks but cannot write or change them.
+        assert (await client.post("/api/v1/tours/t1/review-notes", headers=admin, json={"captureId": "cap1", "text": "x"})).status_code == 403
+
+    @pytest.mark.asyncio
+    async def test_another_organisations_remarks_never_appear(self, client, mock_db):
+        _, admin = await _user(mock_db, "admin", "a@t.com", "Admin")
+        await mock_db.tours.insert_one({"_id": "tx", "id": "tx", "orgId": "other-org", "roomName": "Foreign"})
+        await mock_db.review_notes.insert_one({"orgId": "other-org", "tourId": "tx", "captureId": "c", "text": "secret", "annotation": None, "resolved": False, "createdAt": "2026-11-01T00:00:00Z"})
+        assert (await _list(client, admin))["total"] == 0

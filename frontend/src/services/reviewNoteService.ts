@@ -21,7 +21,31 @@ export interface NewReviewNote {
   annotation?: Annotation | null;
 }
 
+export type RemarkStatus = 'all' | 'open' | 'resolved';
+
+/** A review note with where it was written, for the Reviews tab. */
+export interface ReviewRemark extends ReviewNote {
+  shapeCount: number;
+  capturedAt?: string | null;
+  tour: { id: string; roomName: string; towerName: string; projectName: string; floorLabel: string };
+}
+
+export interface ReviewRemarkPage {
+  items: ReviewRemark[];
+  total: number;
+  page: number;
+  pageSize: number;
+  pages: number;
+  counts: Record<RemarkStatus, number>;
+}
+
 export const reviewNoteService = {
+  /** Every remark this person may read (admins: all; engineers: those on their own tours). Read-only. */
+  async listRemarks(params: { status: RemarkStatus; page: number; pageSize: number }): Promise<ReviewRemarkPage> {
+    const { data } = await apiClient.get<ApiResponse<ReviewRemarkPage>>('/review-notes', { params });
+    return data.data as ReviewRemarkPage;
+  },
+
   async list(tourId: string): Promise<ReviewNote[]> {
     const { data } = await apiClient.get<ApiResponse<ReviewNote[]>>(`/tours/${tourId}/review-notes`);
     return data.data ?? [];

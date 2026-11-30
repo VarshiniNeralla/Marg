@@ -216,10 +216,16 @@ def _row(entry_id: str, kind: str, title: str, subtitle: str, project_id: Option
     }
 
 
+def _sees_all(role: str, accessible: Optional[list[str]]) -> bool:
+    """Admins, and managers (who reach every project: ``accessible`` is None), see the whole organisation's bin."""
+    return role in ("admin", "super_admin") or (role in ("manager", "reviewer") and accessible is None)
+
+
 def _visibility(role: str, user_id: str, accessible: Optional[list[str]]) -> dict[str, Any]:
-    """Which bin rows this person may see. Admin: everything. Manager: their projects' items plus their own deletions.
-    Field engineer (and anyone else): only what they deleted themselves."""
-    if role in ("admin", "super_admin"):
+    """Which bin rows this person may see. Admin and manager: everything in the organisation. Anyone limited to
+    assigned projects: those projects' items plus their own deletions. Field engineer (and anyone else): only what
+    they deleted themselves."""
+    if _sees_all(role, accessible):
         return {}
     mine = {"deletedBy": str(user_id)}
     if role in ("manager", "reviewer") and accessible:
@@ -256,7 +262,7 @@ async def list_rows(
             rows.append(row)
 
     pquery: dict[str, Any] = {"orgId": org_id, "archived": True, "deletedAt": {"$ne": None}}
-    if role in ("admin", "super_admin"):
+    if _sees_all(role, accessible):
         pass
     elif role in ("manager", "reviewer") and accessible:
         pquery["$or"] = [{"_id": {"$in": list(accessible)}}, {"id": {"$in": list(accessible)}}, {"deletedBy": str(user_id)}]
@@ -305,8 +311,8 @@ async def find_visible_entry(
         )
         if not project:
             return None
-        if role not in ("admin", "super_admin"):
-            allowed = (role in ("manager", "reviewer") and accessible and pid in accessible) or str(project.get("deletedBy") or "") == str(user_id)
+        if not _sees_all(role, accessible):
+            allowed =(role in ("manager", "reviewer") and accessible and pid in accessible) or str(project.get("deletedBy") or "") == str(user_id)
             if not allowed:
                 return None
         return {"kind": KIND_PROJECT, "project": project, "projectId": pid}

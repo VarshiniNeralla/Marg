@@ -112,7 +112,8 @@ class TestWhoSeesWhat:
 
         assert {i["title"] for i in (await _bin(client, admin))["items"]} == {"Mine", "Admin A", "Admin B"}
         assert {i["title"] for i in (await _bin(client, fe))["items"]} == {"Mine"}
-        assert {i["title"] for i in (await _bin(client, mgr))["items"]} == {"Mine", "Admin A"}  # their project only
+        # a manager reaches every project of the organisation, assigned or not
+        assert {i["title"] for i in (await _bin(client, mgr))["items"]} == {"Mine", "Admin A", "Admin B"}
 
         # A field engineer cannot restore or purge somebody else's item.
         other = [i for i in (await _bin(client, admin))["items"] if i["title"] == "Admin A"][0]
