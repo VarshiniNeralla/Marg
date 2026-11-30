@@ -167,7 +167,11 @@ export function PanoramaView({ source, mounted, showHint = true }: { source: Pan
 
   return (
     <>
-      <Box ref={containerRef} data-testid="evidence-panorama" sx={{ position: 'absolute', inset: 0 }} />
+      {/* The viewer's own "Loading..." ring is hidden: the card shows its own loading state (see Overlay). */}
+      <Box
+        ref={containerRef} data-testid="evidence-panorama"
+        sx={{ position: 'absolute', inset: 0, '& .psv-loader-container': { display: 'none !important' } }}
+      />
       {status !== 'ready' && (
         <Overlay
           icon={status === 'error' ? 'error' : 'loading'}
@@ -193,7 +197,50 @@ export function PanoramaView({ source, mounted, showHint = true }: { source: Pan
   );
 }
 
+/**
+ * Loading state of a 360 tile: a soft light sweep across the tile and a small frosted pill with a spinner and the
+ * message. It sits on the tile's own colour, so the tile never flashes grey. People who prefer reduced motion get the
+ * pill without the sweep.
+ */
+function LoadingPill({ text }: { text: string }) {
+  return (
+    <Box
+      data-testid="panorama-loading"
+      sx={{
+        position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none', zIndex: 2,
+        overflow: 'hidden',
+        '&::before': {
+          content: '""', position: 'absolute', inset: 0,
+          background: 'linear-gradient(110deg, rgba(255,255,255,0) 30%, rgba(255,255,255,0.16) 50%, rgba(255,255,255,0) 70%)',
+          backgroundSize: '220% 100%',
+          animation: 'panoSweep 1.8s ease-in-out infinite',
+          '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+        },
+        '@keyframes panoSweep': { '0%': { backgroundPosition: '120% 0' }, '100%': { backgroundPosition: '-120% 0' } },
+        '@keyframes panoSpin': { to: { transform: 'rotate(360deg)' } },
+      }}
+    >
+      <Box
+        sx={{
+          position: 'relative', display: 'inline-flex', alignItems: 'center', gap: 1, px: 1.5, py: 0.75, borderRadius: '999px',
+          backgroundColor: 'rgba(15,23,42,0.55)', backdropFilter: 'blur(10px)', border: '1px solid rgba(255,255,255,0.18)',
+          boxShadow: '0 6px 20px rgba(15,23,42,0.25)',
+        }}
+      >
+        <Box
+          sx={{
+            width: 14, height: 14, borderRadius: '50%', border: '2px solid rgba(255,255,255,0.28)', borderTopColor: '#fff',
+            animation: 'panoSpin 0.8s linear infinite', '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+          }}
+        />
+        <Typography sx={{ fontSize: '0.75rem', color: '#fff', fontWeight: 600, letterSpacing: '0.01em' }}>{text}</Typography>
+      </Box>
+    </Box>
+  );
+}
+
 function Overlay({ icon, text }: { icon: 'loading' | 'error'; text: string }) {
+  if (icon === 'loading' && text !== '360 panorama') return <LoadingPill text={text.replace('…', '')} />;
   return (
     <Box sx={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 1, px: 2, textAlign: 'center', pointerEvents: 'none', zIndex: 2 }}>
       {icon === 'error'

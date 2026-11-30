@@ -75,6 +75,7 @@ const ConstructionProgressDashboardPage = lazy(() => import('@/pages/Constructio
 const FlatFinishingWorksPage = lazy(() => import('@/pages/ConstructionProgress/FlatFinishingWorksPage'));
 const ProjectAnalysisPage = lazy(() => import('@/pages/ConstructionProgress/ProjectAnalysisPage'));
 const RecycleBinPage = lazy(() => import('@/pages/RecycleBin/RecycleBinPage'));
+const ReviewRemarksPage = lazy(() => import('@/pages/Reviews/ReviewRemarksPage'));
 const EvidenceImagesPage = lazy(() => import('@/pages/ConstructionProgress/EvidenceImagesPage'));
 const DrishtiProjectSelectionPage = lazy(() => import('@/pages/Drishti/DrishtiProjectSelectionPage'));
 const DrishtiChatPage = lazy(() => import('@/pages/Drishti/DrishtiChatPage'));
@@ -150,6 +151,8 @@ const router = createBrowserRouter([
       { path: '/profile', element: <PageSuspense><UserProfilePage /></PageSuspense> },
       // Recycle Bin: admins, managers and field engineers each see (and can restore) what they are allowed to.
       { path: '/recycle-bin', element: <PageSuspense><RecycleBinPage /></PageSuspense> },
+      // Review remarks (what the manager wrote and drew on tour photos): read-only, for admins and field engineers.
+      { path: '/review-remarks', element: <PageSuspense><ReviewRemarksPage /></PageSuspense> },
 
       // ── Routes accessible by all authenticated roles ─────────────────────
       // Capture detail is viewable by all roles — engineers open their own captures from pins/history.

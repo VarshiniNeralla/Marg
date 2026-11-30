@@ -53,6 +53,7 @@ const ADMIN_NAV: NavSection[] = [
       { label: 'Floor Plans', path: '/floor-plans', icon: <MapRounded /> },
       { label: 'Captures',   path: '/captures',    icon: <CameraAltRounded /> },
       { label: 'Tours',       path: '/tours',       icon: <ViewInArRounded /> },
+      { label: 'Reviews',     path: '/review-remarks', icon: <RateReviewRounded /> },
       { label: 'Construction Progress', path: '/construction-progress', icon: <InsightsRounded /> },
       { label: 'Project Analysis', path: '/construction-progress/project-analysis', icon: <AssessmentRounded /> },
       { label: 'Drishti',     path: '/drishti',     icon: <ChatBubbleOutlineRounded /> },
@@ -126,6 +127,7 @@ const ENGINEER_NAV: NavSection[] = [
     items: [
       { label: 'Floor Plans',   path: '/floor-plans', icon: <MapRounded /> },
       { label: 'Virtual Tours', path: '/tours',       icon: <ViewInArRounded /> },
+      { label: 'Reviews',       path: '/review-remarks', icon: <RateReviewRounded /> },
     ],
   },
   {

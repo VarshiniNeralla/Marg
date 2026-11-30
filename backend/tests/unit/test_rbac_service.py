@@ -295,6 +295,20 @@ class TestRBACServiceGetAccessibleProjectIds:
         service._up_repo.get_accessible_project_ids.assert_not_called()
 
     @pytest.mark.asyncio
+    async def test_manager_also_reaches_every_project(self):
+        service = _make_rbac_service()
+        result = await service.get_accessible_project_ids("u", "o", system_role="manager")
+        assert result is None  # a manager is never limited to assigned projects
+        service._up_repo.get_accessible_project_ids.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_field_engineer_stays_limited_to_assigned_projects(self):
+        service = _make_rbac_service()
+        result = await service.get_accessible_project_ids("u", "o", system_role="field_engineer")
+        assert result == ["proj1", "proj2"]
+        service._up_repo.get_accessible_project_ids.assert_called_once()
+
+    @pytest.mark.asyncio
     async def test_regular_user_returns_project_list(self):
         service = _make_rbac_service()
         result = await service.get_accessible_project_ids("u", "o", system_role="user")

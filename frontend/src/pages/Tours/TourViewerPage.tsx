@@ -953,8 +953,8 @@ export default function TourViewerPage() {
   const tour = tours.find(t => t.id === tourId) ?? getTourById(tourId ?? '');
 
   const navState = location.state as { from?: string; fromLabel?: string } | null;
-  const listBackTo = navState?.from === '/reviews' ? '/reviews' : '/tours';
-  const listBackLabel = navState?.fromLabel ?? (listBackTo === '/reviews' ? 'Reviews' : 'Virtual Tours');
+  const listBackTo = navState?.from === '/reviews' || navState?.from === '/review-remarks' ? navState.from : '/tours';
+  const listBackLabel = navState?.fromLabel ?? (listBackTo === '/tours' ? 'Virtual Tours' : 'Reviews');
 
   useEffect(() => {
     setIsMarkedDone(Boolean(tour?.managerReviewed));
@@ -1254,6 +1254,46 @@ export default function TourViewerPage() {
     if (!focus || note.annotation?.space !== 'sphere' || !panoViewer) return;
     try { void panoViewer.animate({ yaw: (focus[0] * Math.PI) / 180, pitch: (focus[1] * Math.PI) / 180, speed: '30rpm' }); } catch { /* viewer is gone */ }
   }, [panoViewer]);
+
+  // ── Opened from the Reviews tab: ?capture=<photo>&note=<remark> ─────────────
+  // Go to the stop that holds that photo, show that visit, and select the remark so its marking is on screen.
+  // Only moves the viewer; it never changes the tour or the notes.
+  const jump = useMemo(() => {
+    const q = new URLSearchParams(location.search);
+    const capture = q.get('capture');
+    return capture ? { capture, note: q.get('note') } : null;
+  }, [location.search]);
+  const jumpStage = useRef<'step' | 'photo' | 'note' | 'done'>('step');
+  useEffect(() => { jumpStage.current = 'step'; }, [jump?.capture, jump?.note, tourId]);
+  useEffect(() => {
+    if (!jump || jumpStage.current !== 'step' || steps.length === 0) return;
+    const holds = (s: (typeof steps)[number]) => {
+      if (s.captureId === jump.capture) return true;
+      const pin = capturePins.find(p => p.id === s.pinId)
+        ?? (s.captureId ? capturePins.find(p => p.captureIds.includes(s.captureId)) : undefined);
+      return !!pin && pin.captureIds.includes(jump.capture);
+    };
+    const idx = steps.findIndex(holds);
+    if (idx >= 0) setStepIdx(idx);
+    jumpStage.current = 'photo';
+  }, [jump, steps, capturePins]);
+  useEffect(() => {
+    if (!jump || jumpStage.current !== 'photo' || !timelineIds.has(jump.capture)) return;
+    setActiveSnapId(jump.capture);
+    setPanoramaOverride(resolvePanorama(jump.capture));
+    jumpStage.current = 'note';
+  }, [jump, timelineIds, clampedStep]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!jump?.note || jumpStage.current !== 'note' || noteCaptureId !== jump.capture) return;
+    const note = reviewNotes.notes.find(n => n.id === jump.note);
+    if (!note) return;
+    setSelectedNoteId(note.id);
+    // A 360 drawing is brought into view once the viewer exists.
+    if (note.annotation?.space !== 'sphere' || panoViewer) {
+      showNoteOnPhoto(note);
+      jumpStage.current = 'done';
+    }
+  }, [jump, noteCaptureId, reviewNotes.notes, panoViewer, showNoteOnPhoto]);
 
   const resolvePanorama = useCallback((captureId: string): string | null => {
     const cap = captures.find(c => c.id === captureId) as (MockCapture & Record<string, unknown>) | undefined;
