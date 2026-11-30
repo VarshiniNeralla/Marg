@@ -20,6 +20,8 @@ export const MAX_ABOVE = 200;
 
 /** The label shown for a floor number: Basement 2, Ground Floor, Floor 7. */
 export function floorLabel(n: number): string {
+  if (n === 1000) return 'Terrace';
+  if (n > 100 && n < 1000) return `Podium ${n - 100}`;
   if (n < 0) return `Basement ${-n}`;
   if (n === 0) return 'Ground Floor';
   return `Floor ${n}`;
@@ -60,6 +62,9 @@ export function layoutSummary(layout: TowerLayout): string {
 export function floorRank(label: string | null | undefined): number {
   const s = (label ?? '').trim().toLowerCase();
   if (!s) return Number.MAX_SAFE_INTEGER;
+  if (/terrace/.test(s)) return 1000;
+  const podium = /^podium\s*(\d+)?$/.exec(s);
+  if (podium) return 100 + (podium[1] ? Number(podium[1]) : 1);
   if (/^(g|gf|ground)\b/.test(s)) return 0;
   const base = /^(basement|b)\s*-?(\d+)?$/.exec(s);
   if (base) return -(base[2] ? Number(base[2]) : 1);

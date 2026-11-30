@@ -13,6 +13,8 @@ import {
 } from '@store/workflowSelectors';
 import { useWorkflowStore } from '@store/workflowStore';
 import { useAuthStore, isAdmin } from '@store/authStore';
+import NonTowerAreasDialog from '@/features/projects/NonTowerAreasDialog';
+import { isAreaContainer } from '@/utils/nonTowerAreas';
 
 export default function ProjectDetailPage() {
   const { projectId } = useParams<{ projectId: string }>();
@@ -25,6 +27,7 @@ export default function ProjectDetailPage() {
   const { user: currentUser } = useAuthStore();
   const hasAdminRole = isAdmin(currentUser);
   const [towerPage, setTowerPage] = useState(1);
+  const [areasOpen, setAreasOpen] = useState(false);
 
   const project = getProjectById(projects, projectId ?? '');
 
@@ -38,10 +41,12 @@ export default function ProjectDetailPage() {
     );
   }
 
-  const projectTowers  = [...getTowersByProject(towers, project.id)].sort((a, b) =>
+  const allContainers  = [...getTowersByProject(towers, project.id)].sort((a, b) =>
     a.name.localeCompare(b.name, undefined, { numeric: true })
   );
-  const projectTowerIds  = new Set(projectTowers.map(t => t.id));
+  const projectTowers  = allContainers.filter(t => !isAreaContainer(t));
+  const areaContainers = allContainers.filter(isAreaContainer);
+  const projectTowerIds  = new Set(allContainers.map(t => t.id));
   const projectFloors    = floors.filter(f => projectTowerIds.has(f.towerId));
   const projectFloorIds  = new Set(projectFloors.map(f => f.id));
   const projectRooms     = rooms.filter(r => projectFloorIds.has(r.floorId));
@@ -120,8 +125,13 @@ export default function ProjectDetailPage() {
         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2.5 }}>
           <Typography sx={{ fontSize: '1.0625rem', fontWeight: 700, color: colors.textStrong, letterSpacing: '-0.02em' }}>Towers</Typography>
           {hasAdminRole && (
+            <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+            <Box onClick={() => setAreasOpen(true)} role="button" data-testid="add-non-tower-areas" sx={{ display: 'flex', alignItems: 'center', gap: { xs: 0.5, sm: 0.75 }, px: { xs: 1.25, sm: 2 }, py: { xs: 0.625, sm: 0.875 }, borderRadius: '8px', border: `1.5px solid ${colors.primary}`, color: colors.primary, backgroundColor: colors.card, fontSize: { xs: '0.75rem', sm: '0.875rem' }, fontWeight: 600, cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap', '&:hover': { backgroundColor: colors.primarySoft } }}>
+              <AddRounded sx={{ fontSize: { xs: 14, sm: 16 } }} /> Add Non-Tower Areas
+            </Box>
             <Box component={Link} to={`/projects/${project.id}/towers`} sx={{ display: 'flex', alignItems: 'center', gap: { xs: 0.5, sm: 0.75 }, px: { xs: 1.25, sm: 2 }, py: { xs: 0.625, sm: 0.875 }, borderRadius: '8px', background: colors.primaryGradient, color: '#fff', fontSize: { xs: '0.75rem', sm: '0.875rem' }, fontWeight: 600, textDecoration: 'none', boxShadow: '0 4px 14px rgba(37,99,235,0.28)', whiteSpace: 'nowrap' }}>
               <AddRounded sx={{ fontSize: { xs: 14, sm: 16 } }} /> Add Tower
+            </Box>
             </Box>
           )}
         </Box>
@@ -172,6 +182,36 @@ export default function ProjectDetailPage() {
           </Box>
         )}
       </Box>
+
+      {/* Non-tower areas: clubhouse and other common areas */}
+      {areaContainers.length > 0 && (
+        <Box sx={{ mt: 4 }} data-testid="non-tower-areas">
+          <Typography sx={{ fontSize: '1.0625rem', fontWeight: 700, color: colors.textStrong, letterSpacing: '-0.02em', mb: 2.5 }}>Non-tower areas</Typography>
+          <Box sx={{ display: 'grid', width: '100%', gridTemplateColumns: { xs: 'repeat(2, 1fr)', sm: 'repeat(3, 1fr)' }, gap: { xs: '10px', sm: '12px', md: '16px' } }}>
+            {areaContainers.map(area => {
+              const areaFloors = projectFloors.filter(f => f.towerId === area.id);
+              return (
+                <Box
+                  key={area.id}
+                  component={Link}
+                  to={`/projects/${project.id}/towers/${area.id}`}
+                  sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', p: 1.25, borderRadius: '12px', backgroundColor: colors.card, boxShadow: '0 2px 8px rgba(15,23,42,0.05)', textDecoration: 'none', transition: `all ${motion.durationNormal}`, '&:hover': { boxShadow: '0 8px 32px rgba(15,23,42,0.10)', transform: 'translateY(-2px)' } }}
+                >
+                  <Box sx={{ width: 40, height: 40, borderRadius: '10px', background: project.gradient, display: 'flex', alignItems: 'center', justifyContent: 'center', mb: 1 }}>
+                    <LayersRounded sx={{ color: '#fff', fontSize: 18 }} />
+                  </Box>
+                  <Typography noWrap sx={{ fontSize: '0.8125rem', fontWeight: 700, color: colors.textStrong, maxWidth: '100%', mb: 0.375 }}>{area.name}</Typography>
+                  <Typography sx={{ fontSize: '0.625rem', color: colors.textMuted, lineHeight: 1.4 }}>
+                    {areaFloors.length} area{areaFloors.length === 1 ? '' : 's'}
+                  </Typography>
+                </Box>
+              );
+            })}
+          </Box>
+        </Box>
+      )}
+
+      <NonTowerAreasDialog projectId={project.id} open={areasOpen} onClose={() => setAreasOpen(false)} />
     </Box>
   );
 }

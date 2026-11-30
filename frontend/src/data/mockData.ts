@@ -47,6 +47,8 @@ export interface MockTower {
   progress: number;
   description: string;
   status: 'active' | 'complete' | 'pending';
+  /** Set on the Clubhouse and Other Areas containers, which are not towers. */
+  areaKind?: 'clubhouse' | 'common';
 }
 
 export const mockTowers: MockTower[] = [];
