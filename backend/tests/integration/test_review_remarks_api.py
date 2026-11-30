@@ -114,3 +114,65 @@ class TestReviewRemarks:
         await mock_db.tours.insert_one({"_id": "tx", "id": "tx", "orgId": "other-org", "roomName": "Foreign"})
         await mock_db.review_notes.insert_one({"orgId": "other-org", "tourId": "tx", "captureId": "c", "text": "secret", "annotation": None, "resolved": False, "createdAt": "2026-11-01T00:00:00Z"})
         assert (await _list(client, admin))["total"] == 0
+
+
+class TestManagerChangesNotesAfterAdding:
+    @pytest.mark.asyncio
+    async def test_manager_can_delete_a_note_and_its_drawing_after_adding_it(self, client, mock_db):
+        _, mgr = await _user(mock_db, "manager", "m@t.com", "Krishna")
+        _, admin = await _user(mock_db, "admin", "a@t.com", "Admin")
+        await _tour(mock_db, "t1", "someone")
+        note = await _note(client, mgr, "t1", "Crack above the window", SPHERE)
+        assert (await _list(client, admin))["total"] == 1
+        resp = await client.delete(f"/api/v1/review-notes/{note['id']}", headers=mgr)
+        assert resp.status_code == 200
+        assert (await _list(client, admin))["total"] == 0
+        assert await mock_db.review_notes.count_documents({}) == 0
+        # the tour itself is untouched
+        assert await mock_db.tours.find_one({"_id": "t1"}) is not None
+
+    @pytest.mark.asyncio
+    async def test_manager_can_remove_just_the_drawing_and_keep_the_comment(self, client, mock_db):
+        _, mgr = await _user(mock_db, "manager", "m@t.com", "Krishna")
+        await _tour(mock_db, "t1", "someone")
+        note = await _note(client, mgr, "t1", "Crack above the window", SPHERE)
+        resp = await client.put(f"/api/v1/review-notes/{note['id']}", headers=mgr, json={"removeAnnotation": True})
+        assert resp.status_code == 200
+        data = resp.json()["data"]
+        assert data["annotation"] is None and data["text"] == "Crack above the window"
+        stored = await mock_db.review_notes.find_one({})
+        assert stored["annotation"] is None and stored["text"] == "Crack above the window"
+
+    @pytest.mark.asyncio
+    async def test_removing_the_drawing_from_a_note_with_no_comment_is_refused(self, client, mock_db):
+        _, mgr = await _user(mock_db, "manager", "m@t.com", "Krishna")
+        await _tour(mock_db, "t1", "someone")
+        note = await _note(client, mgr, "t1", "", SPHERE)  # a drawing on its own
+        resp = await client.put(f"/api/v1/review-notes/{note['id']}", headers=mgr, json={"removeAnnotation": True})
+        assert resp.status_code == 422 or resp.status_code == 400
+        assert (await mock_db.review_notes.find_one({}))["annotation"] is not None  # nothing was lost
+
+    @pytest.mark.asyncio
+    async def test_manager_can_edit_the_comment_but_not_blank_a_plain_note(self, client, mock_db):
+        _, mgr = await _user(mock_db, "manager", "m@t.com", "Krishna")
+        await _tour(mock_db, "t1", "someone")
+        plain = await _note(client, mgr, "t1", "Tiles missing")
+        drawn = await _note(client, mgr, "t1", "Crack", SPHERE, capture="cap2")
+        ok = await client.put(f"/api/v1/review-notes/{plain['id']}", headers=mgr, json={"text": "Tiles missing in the corner"})
+        assert ok.status_code == 200 and ok.json()["data"]["text"] == "Tiles missing in the corner"
+        assert (await client.put(f"/api/v1/review-notes/{plain['id']}", headers=mgr, json={"text": "  "})).status_code in (400, 422)
+        # a drawing keeps its note valid even when the words are cleared
+        cleared = await client.put(f"/api/v1/review-notes/{drawn['id']}", headers=mgr, json={"text": ""})
+        assert cleared.status_code == 200 and cleared.json()["data"]["annotation"]["shapes"] == SPHERE["shapes"]
+
+    @pytest.mark.asyncio
+    async def test_only_managers_change_or_delete_notes(self, client, mock_db):
+        _, mgr = await _user(mock_db, "manager", "m@t.com", "Krishna")
+        _, admin = await _user(mock_db, "admin", "a@t.com", "Admin")
+        fe_id, fe = await _user(mock_db, "field_engineer", "fe@t.com", "Field Eng")
+        await _tour(mock_db, "t1", fe_id)
+        note = await _note(client, mgr, "t1", "Crack", SPHERE)
+        for who in (admin, fe):
+            assert (await client.put(f"/api/v1/review-notes/{note['id']}", headers=who, json={"removeAnnotation": True})).status_code == 403
+            assert (await client.delete(f"/api/v1/review-notes/{note['id']}", headers=who)).status_code == 403
+        assert (await mock_db.review_notes.find_one({}))["annotation"] is not None

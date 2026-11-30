@@ -36,6 +36,10 @@ interface Props {
   onSave: (text: string) => Promise<boolean>;
   onToggleResolved: (note: ReviewNote) => void;
   onDelete: (note: ReviewNote) => void;
+  /** Change a note's comment after it was added. Resolves true when saved. */
+  onEditText?: (note: ReviewNote, text: string) => Promise<boolean>;
+  /** Take the drawing off a note and keep its comment. */
+  onRemoveDrawing?: (note: ReviewNote) => void;
 }
 
 const INK = '#111827';
@@ -63,10 +67,13 @@ function whenLabel(iso: string): string {
  */
 export default function ReviewNotesPanel({
   notes, captureLabel, openOnTour, loading, canWrite, canAnnotate, selectedId, onSelect, onShow, draft, onDraftChange,
-  saving, error, onSave, onToggleResolved, onDelete,
+  saving, error, onSave, onToggleResolved, onDelete, onEditText, onRemoveDrawing,
 }: Props) {
   const [text, setText] = useState('');
-  const [confirmId, setConfirmId] = useState<string | null>(null);
+  // One inline step at a time on a note: asking before deleting, asking before removing the drawing, or editing.
+  const [step, setStep] = useState<{ id: string; kind: 'delete' | 'drawing' | 'edit' } | null>(null);
+  const [editText, setEditText] = useState('');
+  const [editBusy, setEditBusy] = useState(false);
   const hasDrawing = draft.shapes.length > 0;
   const canSubmit = !saving && (text.trim().length > 0 || hasDrawing);
 
@@ -87,6 +94,30 @@ export default function ReviewNotesPanel({
       {icon}
     </Box>
   );
+
+  const textBtn = (
+    label: string, onClick: () => void,
+    opts: { danger?: boolean; filled?: boolean; primary?: boolean; testId?: string; disabled?: boolean } = {},
+  ) => {
+    const color = opts.danger ? '#b91c1c' : opts.primary ? '#fff' : '#334155';
+    const solid = opts.filled ? '#dc2626' : opts.primary ? BLUE : null;
+    return (
+      <Box
+        role="button" tabIndex={0} aria-disabled={opts.disabled} data-testid={opts.testId}
+        onClick={() => { if (!opts.disabled) onClick(); }}
+        onKeyDown={(e: React.KeyboardEvent) => { if ((e.key === 'Enter' || e.key === ' ') && !opts.disabled) { e.preventDefault(); onClick(); } }}
+        sx={{
+          px: 1.1, py: 0.4, borderRadius: '8px', fontSize: '0.75rem', fontWeight: 800, cursor: opts.disabled ? 'not-allowed' : 'pointer', userSelect: 'none',
+          opacity: opts.disabled ? 0.5 : 1, outline: 'none',
+          color: solid ? '#fff' : color, backgroundColor: solid ?? '#f1f5f9',
+          '&:hover': { backgroundColor: solid ?? (opts.danger ? '#fee2e2' : '#e2e8f0') },
+          '&:focus-visible': { boxShadow: `0 0 0 2px ${BLUE}66` },
+        }}
+      >
+        {label}
+      </Box>
+    );
+  };
 
   return (
     <Box data-testid="review-notes-panel" sx={{ backgroundColor: '#fff', border: `1px solid ${LINE}`, borderRadius: '20px', overflow: 'hidden' }}>
@@ -230,24 +261,60 @@ export default function ReviewNotesPanel({
                     {n.resolved ? <CheckCircleRounded sx={{ fontSize: 18 }} /> : drawn ? i + 1 : <AddCommentRounded sx={{ fontSize: 15 }} />}
                   </Box>
                   <Box sx={{ minWidth: 0, flex: 1 }}>
-                    <Typography sx={{ fontSize: '0.9rem', fontWeight: 600, color: INK, lineHeight: 1.4, whiteSpace: 'pre-wrap', wordBreak: 'break-word', textDecoration: n.resolved ? 'line-through' : 'none' }}>
-                      {n.text || 'Marked on the photo'}
-                    </Typography>
+                    {step?.id === n.id && step.kind === 'edit' ? (
+                      <Box onClick={(e) => e.stopPropagation()} sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                        <Box
+                          component="textarea" data-testid="note-edit-text" value={editText} rows={2} maxLength={1000} autoFocus
+                          onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setEditText(e.target.value)}
+                          sx={{ width: '100%', resize: 'vertical', boxSizing: 'border-box', p: 1, borderRadius: '10px', border: `1px solid ${LINE}`, font: 'inherit', fontSize: '0.875rem', color: INK, outline: 'none', '&:focus': { borderColor: BLUE, boxShadow: '0 0 0 3px rgba(37,99,235,0.12)' } }}
+                        />
+                        <Box sx={{ display: 'flex', gap: 0.75 }}>
+                          {textBtn('Save', async () => {
+                            if (!onEditText || editBusy) return;
+                            setEditBusy(true);
+                            try { if (await onEditText(n, editText.trim())) setStep(null); } finally { setEditBusy(false); }
+                          }, { primary: true, testId: 'note-edit-save', disabled: editBusy || (!drawn && !editText.trim()) })}
+                          {textBtn('Cancel', () => setStep(null), { testId: 'note-edit-cancel' })}
+                        </Box>
+                      </Box>
+                    ) : (
+                      <Typography sx={{ fontSize: '0.9rem', fontWeight: 600, color: INK, lineHeight: 1.4, whiteSpace: 'pre-wrap', wordBreak: 'break-word', textDecoration: n.resolved ? 'line-through' : 'none' }}>
+                        {n.text || 'Marked on the photo'}
+                      </Typography>
+                    )}
                     <Typography sx={{ fontSize: '0.75rem', color: MUTED, mt: 0.375 }}>
                       {n.createdByName || 'Manager'} · {whenLabel(n.createdAt)}{n.resolved ? ' · Done' : ''}
                     </Typography>
+
+                    {/* manager actions: always visible, and each destructive step asks first */}
+                    {canWrite && step?.id !== n.id && (
+                      <Box onClick={(e) => e.stopPropagation()} sx={{ display: 'flex', gap: 0.5, mt: 0.75, flexWrap: 'wrap' }}>
+                        {onEditText && textBtn('Edit', () => { setEditText(n.text); setStep({ id: n.id, kind: 'edit' }); }, { testId: 'note-edit' })}
+                        {drawn && n.text && onRemoveDrawing && textBtn('Remove drawing', () => setStep({ id: n.id, kind: 'drawing' }), { testId: 'note-remove-drawing' })}
+                        {textBtn('Delete', () => setStep({ id: n.id, kind: 'delete' }), { danger: true, testId: 'note-delete' })}
+                      </Box>
+                    )}
+                    {canWrite && step?.id === n.id && step.kind !== 'edit' && (
+                      <Box onClick={(e) => e.stopPropagation()} sx={{ mt: 0.75, p: 1, borderRadius: '10px', backgroundColor: '#fef2f2', border: '1px solid #fecaca' }}>
+                        <Typography sx={{ fontSize: '0.8125rem', fontWeight: 600, color: '#991b1b', mb: 0.75 }}>
+                          {step.kind === 'delete'
+                            ? (drawn ? 'Delete this note? Its drawing is removed from the photo too.' : 'Delete this note?')
+                            : 'Remove the drawing from the photo and keep the comment?'}
+                        </Typography>
+                        <Box sx={{ display: 'flex', gap: 0.75 }}>
+                          {textBtn(step.kind === 'delete' ? 'Delete note' : 'Remove drawing', () => {
+                            const kind = step.kind;
+                            setStep(null);
+                            if (kind === 'delete') onDelete(n); else onRemoveDrawing?.(n);
+                          }, { danger: true, filled: true, testId: step.kind === 'delete' ? 'note-delete-confirm' : 'note-remove-drawing-confirm' })}
+                          {textBtn('Cancel', () => setStep(null), { testId: 'note-cancel' })}
+                        </Box>
+                      </Box>
+                    )}
                   </Box>
                   <Box sx={{ display: 'flex', alignItems: 'center', flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
                     {drawn && iconBtn('Show on photo', () => onShow(n), <MyLocationRounded sx={{ fontSize: 19 }} />, { testId: 'note-show' })}
                     {canWrite && iconBtn(n.resolved ? 'Mark as to do' : 'Mark as done', () => onToggleResolved(n), n.resolved ? <CheckCircleRounded sx={{ fontSize: 20, color: '#16a34a' }} /> : <RadioButtonUncheckedRounded sx={{ fontSize: 20 }} />, { testId: 'note-resolve' })}
-                    {canWrite && (confirmId === n.id ? (
-                      <Box
-                        role="button" data-testid="note-delete-confirm" onClick={() => { setConfirmId(null); onDelete(n); }}
-                        sx={{ px: 1.1, py: 0.6, borderRadius: '9px', backgroundColor: '#dc2626', color: '#fff', fontSize: '0.75rem', fontWeight: 800, cursor: 'pointer' }}
-                      >
-                        Delete?
-                      </Box>
-                    ) : iconBtn('Delete note', () => setConfirmId(n.id), <DeleteOutlineRounded sx={{ fontSize: 19 }} />, { danger: true, testId: 'note-delete' }))}
                   </Box>
                 </Box>
               );

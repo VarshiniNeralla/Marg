@@ -24,7 +24,7 @@ export function useReviewNotes(tourId: string | undefined) {
   });
 
   const update = useMutation({
-    mutationFn: ({ id, ...payload }: { id: string; text?: string; resolved?: boolean }) => reviewNoteService.update(id, payload),
+    mutationFn: ({ id, ...payload }: { id: string; text?: string; resolved?: boolean; removeAnnotation?: boolean }) => reviewNoteService.update(id, payload),
     onSuccess: (note) => {
       qc.setQueryData<ReviewNote[]>(key(tourId ?? ''), (old) => (old ?? []).map(n => (n.id === note.id ? note : n)));
     },
