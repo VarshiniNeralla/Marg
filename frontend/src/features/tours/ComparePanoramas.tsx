@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Box, Typography } from '@mui/material';
 import { LinkRounded, LinkOffRounded, ViewInArRounded } from '@mui/icons-material';
 import '@photo-sphere-viewer/core/index.css';
+import { PanoramaLoading } from '@/components/ConstructionProgress/EvidencePanoramaCard';
 
 /** The slice of GPano orientation this view needs (same shape the tour viewer stores per capture). */
 export interface PanoOrientation {
@@ -124,23 +125,36 @@ export default function ComparePanoramas({ left, right, syncDefault = true }: Pr
       viewers.current = { l: null, r: null };
       created.forEach(v => { try { v.destroy(); } catch { /* already gone */ } });
     };
-  }, [left.url, right.url, left.orientation, right.orientation]);
+    // Compared by value: callers build a fresh orientation object on every render, which must not rebuild the viewers.
+  }, [left.url, right.url, JSON.stringify(left.orientation), JSON.stringify(right.orientation)]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const panel = (p: ComparePanel, el: React.RefObject<HTMLDivElement | null>, st: 'loading' | 'ready' | 'error' | 'none', testId: string) => (
-    <Box data-testid={testId} sx={{ position: 'relative', height: { xs: 280, sm: 360, md: 440 }, borderRadius: '14px', overflow: 'hidden', backgroundColor: '#0f1929' }}>
-      <Box ref={el} sx={{ position: 'absolute', inset: 0, '& .psv-container': { borderRadius: '14px' } }} />
-      {st !== 'ready' && (
+    <Box
+      data-testid={testId}
+      sx={{
+        position: 'relative', height: { xs: 280, sm: 360, md: 440 }, borderRadius: '18px', overflow: 'hidden', backgroundColor: '#0f1929',
+        border: `2px solid ${p.tagColor ?? '#2563eb'}`, boxShadow: '0 10px 28px rgba(15,23,42,0.14)',
+      }}
+    >
+      {/* The viewer's own grey "Loading..." ring is hidden: the tile shows its own loading state below. */}
+      <Box ref={el} sx={{ position: 'absolute', inset: 0, '& .psv-loader-container': { display: 'none !important' } }} />
+      {st === 'loading' && <PanoramaLoading text="Loading panorama" />}
+      {(st === 'error' || st === 'none') && (
         <Box sx={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 1, px: 2, textAlign: 'center', pointerEvents: 'none' }}>
           <ViewInArRounded sx={{ fontSize: 34, color: 'rgba(255,255,255,0.35)' }} />
           <Typography sx={{ fontSize: '0.8125rem', color: 'rgba(255,255,255,0.75)', fontWeight: 600 }}>
-            {st === 'loading' ? 'Loading panorama…'
-              : st === 'error' ? 'Could not load this panorama'
-                : 'Panorama not ready for this date yet'}
+            {st === 'error' ? 'Could not load this panorama' : 'Panorama not ready for this date yet'}
           </Typography>
         </Box>
       )}
-      <Box sx={{ position: 'absolute', top: 10, left: 10, display: 'inline-flex', alignItems: 'center', gap: 0.75, px: 1.25, py: 0.5, borderRadius: '999px', backgroundColor: 'rgba(15,23,42,0.78)', backdropFilter: 'blur(6px)', pointerEvents: 'none', maxWidth: 'calc(100% - 20px)' }}>
-        <Box component="span" sx={{ px: 0.75, py: 0.125, borderRadius: '999px', backgroundColor: p.tagColor ?? '#2563eb', color: '#fff', fontSize: '0.6875rem', fontWeight: 800, flexShrink: 0 }}>{p.tag}</Box>
+      <Box
+        sx={{
+          position: 'absolute', top: 12, left: 12, display: 'inline-flex', alignItems: 'center', gap: 0.75, pl: 0.5, pr: 1.5, py: 0.5,
+          borderRadius: '999px', backgroundColor: 'rgba(15,23,42,0.72)', backdropFilter: 'blur(10px)', border: '1px solid rgba(255,255,255,0.14)',
+          pointerEvents: 'none', maxWidth: 'calc(100% - 24px)', zIndex: 3,
+        }}
+      >
+        <Box component="span" sx={{ px: 1, py: 0.25, borderRadius: '999px', backgroundColor: p.tagColor ?? '#2563eb', color: '#fff', fontSize: '0.6875rem', fontWeight: 800, letterSpacing: '0.02em', flexShrink: 0 }}>{p.tag}</Box>
         <Typography noWrap sx={{ fontSize: '0.75rem', fontWeight: 700, color: '#fff' }}>{p.dateLabel}</Typography>
       </Box>
     </Box>
@@ -148,22 +162,35 @@ export default function ComparePanoramas({ left, right, syncDefault = true }: Pr
 
   return (
     <Box data-testid="compare-panoramas">
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 1.25 }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 1.5 }}>
         {panel(left, leftEl, status.l, 'compare-left')}
         {panel(right, rightEl, status.r, 'compare-right')}
       </Box>
-      <Box sx={{ mt: 1, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, flexWrap: 'wrap' }}>
-        <Typography sx={{ fontSize: '0.75rem', color: '#6b7280' }}>
+      <Box
+        sx={{
+          mt: 1.25, px: 1.5, py: 0.875, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, flexWrap: 'wrap',
+          borderRadius: '12px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0',
+        }}
+      >
+        <Typography sx={{ fontSize: '0.75rem', color: '#475569', fontWeight: 500 }}>
           {sync ? 'Both views move together. Turn one and the other follows.' : 'Each view moves on its own.'}
         </Typography>
         <Box
           role="button"
+          tabIndex={0}
+          aria-pressed={sync}
           data-testid="sync-toggle"
           onClick={() => setSync(v => !v)}
-          sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, px: 1.25, py: 0.625, borderRadius: '999px', cursor: 'pointer', userSelect: 'none', fontSize: '0.75rem', fontWeight: 700,
-            color: sync ? '#2563eb' : '#6b7280', border: `1.5px solid ${sync ? '#2563eb' : '#e5e7eb'}`, backgroundColor: sync ? 'rgba(37,99,235,0.08)' : '#fff' }}
+          onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSync(v => !v); } }}
+          sx={{
+            display: 'inline-flex', alignItems: 'center', gap: 0.75, px: 1.5, py: 0.625, borderRadius: '999px', cursor: 'pointer', userSelect: 'none',
+            fontSize: '0.75rem', fontWeight: 700, outline: 'none', transition: 'all 160ms',
+            color: sync ? '#fff' : '#64748b', backgroundColor: sync ? '#2563eb' : '#fff', border: `1.5px solid ${sync ? '#2563eb' : '#cbd5e1'}`,
+            boxShadow: sync ? '0 4px 12px rgba(37,99,235,0.28)' : 'none',
+            '&:focus-visible': { boxShadow: '0 0 0 2px rgba(37,99,235,0.45)' },
+          }}
         >
-          {sync ? <LinkRounded sx={{ fontSize: 15 }} /> : <LinkOffRounded sx={{ fontSize: 15 }} />} Sync views
+          {sync ? <LinkRounded sx={{ fontSize: 15 }} /> : <LinkOffRounded sx={{ fontSize: 15 }} />} {sync ? 'Synced' : 'Sync views'}
         </Box>
       </Box>
     </Box>

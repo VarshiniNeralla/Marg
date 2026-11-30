@@ -95,9 +95,9 @@ export default function CaptureTimeline({ series: rawSeries, activeId, onSelect,
               sx={{
                 position: 'relative', flex: '0 0 auto', minWidth: 124, scrollSnapAlign: 'start',
                 px: 1.5, pt: 1.25, pb: 1.25, borderRadius: '16px', cursor: 'pointer', userSelect: 'none',
-                backgroundColor: highlighted ? '#fff' : '#f8fafc',
+                background: highlighted ? `linear-gradient(180deg, ${accent}14 0%, #fff 70%)` : '#f8fafc',
                 border: `1.5px solid ${highlighted ? accent : '#e5e7eb'}`,
-                boxShadow: highlighted ? `0 6px 16px ${accent}33` : 'none',
+                boxShadow: highlighted ? `0 8px 20px ${accent}2e` : '0 1px 2px rgba(15,23,42,0.04)',
                 transition: `transform ${motion.durationFast} ${motion.easeOut}, box-shadow ${motion.durationFast} ${motion.easeOut}`,
                 '&:hover': { transform: 'translateY(-2px)', borderColor: compareMode ? VIOLET : colors.primary },
               }}
