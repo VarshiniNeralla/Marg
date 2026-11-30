@@ -13,6 +13,11 @@ import { filterOwnCaptures } from '@/utils/captureOwnership';
 import ConfirmDialog from '@shared/components/ConfirmDialog/ConfirmDialog';
 import { formatPinLocationLabel, formatTowerLabel } from '@/utils/pinLabels';
 import { resolveMediaUrl } from '@/config/env';
+import DateViewControls from '@/features/tours/DateViewControls';
+import ComparePanoramas from '@/features/tours/ComparePanoramas';
+import { panoramaSourceOf, type RawCapture } from '@/utils/panoramaSource';
+import { pickBeforeAfter, pickWithLatest, type CompareView } from '@/utils/tourCompare';
+import { colors } from '@theme/tokens';
 
 const P = {
   border: '#e4e7ec', muted: '#6b7280', subtle: '#9ca3af', strong: '#111827',
@@ -57,6 +62,9 @@ export default function CaptureDetailPage() {
   const captures = isFieldEngineer(user) ? filterOwnCaptures(capturesAll, user) : capturesAll;
   const deleteCapture = useWorkflowStore(s => s.deleteCapture);
   const [deleteTarget, setDeleteTarget] = useState<MockCapture | null>(null);
+  const [compareView, setCompareView] = useState<CompareView>('single');
+  const [baBefore, setBaBefore] = useState('');
+  const [baAfter, setBaAfter] = useState('');
 
   const navigate = useNavigate();
   // Which capture in the timeline is being previewed (default: the one in the URL).
@@ -117,6 +125,29 @@ export default function CaptureDetailPage() {
   const title = formatPinLocationLabel(pin, active.roomName);
   const imageUrl = captureImageUrl(active);
   const activeWhen = fmtDateTime(active);
+
+  // Compare dates (same controls as the tour viewer). Available to every role that can open this capture.
+  const snaps = timeline.map((c, i) => {
+    const w = fmtDateTime(c);
+    return { id: c.id, date: (c as MockCapture & { capturedAt?: string }).capturedAt ?? '', dateLabel: w.time ? `${w.date}, ${w.time}` : w.date, isLatest: i === timeline.length - 1 };
+  });
+  const panelOf = (id: string, tag: string, tagColor: string) => {
+    const cap = timeline.find(c => c.id === id);
+    const src = panoramaSourceOf(cap as unknown as RawCapture);
+    return { url: src.url, orientation: src.orientation, tag, tagColor, dateLabel: snaps.find(s => s.id === id)?.dateLabel ?? '' };
+  };
+  const sideBySide = (() => {
+    if (compareView === 'withLatest') {
+      const pair = pickWithLatest(snaps, active.id);
+      return pair ? { left: panelOf(pair.left.id, 'Selected date', '#7c3aed'), right: panelOf(pair.right.id, 'Latest', '#16a34a') } : null;
+    }
+    if (compareView === 'beforeAfter') {
+      const pair = pickBeforeAfter(snaps, baBefore || null, baAfter || null);
+      return pair ? { left: panelOf(pair.before.id, 'Before', '#2563eb'), right: panelOf(pair.after.id, 'After', '#16a34a') } : null;
+    }
+    return null;
+  })();
+  const beforeAfterPair = pickBeforeAfter(snaps, baBefore || null, baAfter || null);
   const isOnlyVisit = timeline.length <= 1;
   const deleteDescription = deleteTarget
     ? (timeline.filter(c => c.id !== deleteTarget.id).length === 0
@@ -185,7 +216,8 @@ export default function CaptureDetailPage() {
         </Box>
       </Box>
 
-      {/* Capture preview */}
+      {/* Capture preview (replaced by the two panoramas while dates are being compared) */}
+      {!sideBySide && (
       <Box sx={{ position: 'relative', borderRadius: '18px', overflow: 'hidden', aspectRatio: '16 / 10', background: active.gradient, boxShadow: '0 8px 32px rgba(15,23,42,0.12)', mb: 2.5 }}>
         {imageUrl ? (
           <Box component="img" src={imageUrl} alt={title} sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
@@ -204,6 +236,45 @@ export default function CaptureDetailPage() {
         </Box>
         <Box sx={{ position: 'absolute', bottom: 12, right: 12, px: 1, py: 0.5, borderRadius: '7px', backgroundColor: 'rgba(17,24,39,0.65)', backdropFilter: 'blur(8px)' }}>
           <Typography sx={{ fontSize: '0.6875rem', fontWeight: 700, color: '#fff' }}>{active.fileCount} file{active.fileCount !== 1 ? 's' : ''}</Typography>
+        </Box>
+      </Box>
+      )}
+
+      {/* Compare dates: one date, a date with the latest, or any two dates side by side */}
+      <Box sx={{ borderRadius: '16px', border: `1.5px solid ${P.border}`, backgroundColor: P.white, overflow: 'hidden', mb: 2.5 }} data-testid="capture-compare">
+        <Box sx={{ px: 2.5, py: 1.5, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, background: 'linear-gradient(180deg,#f8fafc 0%,#fff 100%)', borderBottom: `1px solid ${P.border}` }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, minWidth: 0 }}>
+            <Box sx={{ width: 36, height: 36, borderRadius: '11px', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: colors.primaryGradient, boxShadow: '0 4px 12px rgba(37,99,235,0.28)' }}>
+              <EventRounded sx={{ fontSize: 19, color: '#fff' }} />
+            </Box>
+            <Box sx={{ minWidth: 0 }}>
+              <Typography sx={{ fontSize: '0.9375rem', fontWeight: 800, color: P.strong, letterSpacing: '-0.01em', lineHeight: 1.25 }}>Compare dates</Typography>
+              <Typography noWrap sx={{ fontSize: '0.75rem', fontWeight: 600, color: P.muted }}>{title}</Typography>
+            </Box>
+          </Box>
+          <Box sx={{ flexShrink: 0, px: 1.25, py: 0.375, borderRadius: '999px', backgroundColor: P.blueSoft, color: P.blue, fontSize: '0.75rem', fontWeight: 800 }}>
+            {timeline.length} visit{timeline.length !== 1 ? 's' : ''}
+          </Box>
+        </Box>
+        <Box sx={{ p: 1.5 }}>
+          <DateViewControls
+            timeline={snaps}
+            view={compareView}
+            onViewChange={(v) => {
+              setCompareView(v);
+              if (v === 'beforeAfter') {
+                const pair = pickBeforeAfter(snaps, baBefore || null, baAfter || null);
+                if (pair) { setBaBefore(pair.before.id); setBaAfter(pair.after.id); }
+              }
+            }}
+            selectedId={active.id}
+            onSelect={setActiveId}
+            beforeId={beforeAfterPair?.before.id ?? ''}
+            afterId={beforeAfterPair?.after.id ?? ''}
+            onBeforeChange={setBaBefore}
+            onAfterChange={setBaAfter}
+          />
+          {sideBySide && <ComparePanoramas left={sideBySide.left} right={sideBySide.right} />}
         </Box>
       </Box>
 

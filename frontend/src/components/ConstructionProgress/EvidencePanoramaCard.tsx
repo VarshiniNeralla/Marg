@@ -202,7 +202,7 @@ export function PanoramaView({ source, mounted, showHint = true }: { source: Pan
  * message. It sits on the tile's own colour, so the tile never flashes grey. People who prefer reduced motion get the
  * pill without the sweep.
  */
-function LoadingPill({ text }: { text: string }) {
+export function PanoramaLoading({ text }: { text: string }) {
   return (
     <Box
       data-testid="panorama-loading"
@@ -240,7 +240,7 @@ function LoadingPill({ text }: { text: string }) {
 }
 
 function Overlay({ icon, text }: { icon: 'loading' | 'error'; text: string }) {
-  if (icon === 'loading' && text !== '360 panorama') return <LoadingPill text={text.replace('…', '')} />;
+  if (icon === 'loading' && text !== '360 panorama') return <PanoramaLoading text={text.replace('…', '')} />;
   return (
     <Box sx={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 1, px: 2, textAlign: 'center', pointerEvents: 'none', zIndex: 2 }}>
       {icon === 'error'

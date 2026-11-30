@@ -1967,28 +1967,37 @@ export default function TourViewerPage() {
                       justifyContent: 'space-between',
                       gap: 1,
                       px: 2,
-                      py: 1.25,
+                      py: 1.5,
+                      background: 'linear-gradient(180deg,#f8fafc 0%,#fff 100%)',
                       borderBottom: `1px solid ${colors.borderLight}`,
                     }}
                   >
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, minWidth: 0 }}>
                       <Box
                         sx={{
-                          width: 30, height: 30, borderRadius: '9px', flexShrink: 0,
+                          width: 36, height: 36, borderRadius: '11px', flexShrink: 0,
                           display: 'flex', alignItems: 'center', justifyContent: 'center',
-                          backgroundColor: colors.primarySoft,
+                          background: colors.primaryGradient, boxShadow: '0 4px 12px rgba(37,99,235,0.28)',
                         }}
                       >
-                        <HistoryRounded sx={{ fontSize: 16, color: colors.primary }} />
+                        <HistoryRounded sx={{ fontSize: 19, color: '#fff' }} />
                       </Box>
                       <Box sx={{ minWidth: 0 }}>
-                        <Typography sx={{ fontSize: '0.8125rem', fontWeight: 700, color: colors.textStrong, lineHeight: 1.25 }}>
+                        <Typography sx={{ fontSize: '0.9375rem', fontWeight: 800, color: colors.textStrong, lineHeight: 1.25, letterSpacing: '-0.01em' }}>
                           Capture timeline
                         </Typography>
-                        <Typography noWrap sx={{ fontSize: '0.6875rem', fontWeight: 600, color: colors.textMuted, lineHeight: 1.3, mt: '1px' }}>
-                          {currentPinLabel} · {pinTimeline.length} visit{pinTimeline.length !== 1 ? 's' : ''}
+                        <Typography noWrap sx={{ fontSize: '0.75rem', fontWeight: 600, color: colors.textMuted, lineHeight: 1.3, mt: '1px' }}>
+                          {currentPinLabel}
                         </Typography>
                       </Box>
+                    </Box>
+                    <Box
+                      sx={{
+                        flexShrink: 0, px: 1.25, py: 0.375, borderRadius: '999px', backgroundColor: colors.primarySoft,
+                        color: colors.primary, fontSize: '0.75rem', fontWeight: 800,
+                      }}
+                    >
+                      {pinTimeline.length} visit{pinTimeline.length !== 1 ? 's' : ''}
                     </Box>
                     {/* Compare is switched off for now: with no button, compare mode can
                         never start, so the compare/analyse UI below never renders. */}
