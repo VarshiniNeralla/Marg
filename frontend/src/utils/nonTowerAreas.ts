@@ -5,7 +5,7 @@
  * A floor's `number` is unique inside its container, so each kind gets its own range:
  *   -N..-1  basements          0  ground floor          1..N  floors above
  *   100+    podium levels      1000  terrace            2000+  other named areas
- * Towers hold their own basements, podium and terrace. The clubhouse and "other areas" live in their own
+ * Towers hold their own basements and terrace. The clubhouse, the podium and "other areas" live in their own
  * containers (marked with `areaKind` on the tower record) so they never count as towers.
  */
 import { floorLabel } from './floorNaming';
@@ -20,7 +20,9 @@ export const MAX_OTHER_AREAS = 30;
 export const CLUBHOUSE_NAME = 'Clubhouse';
 export const OTHER_AREAS_NAME = 'Other Areas';
 
-export type AreaKind = 'clubhouse' | 'common';
+export const PODIUM_NAME = 'Podium';
+
+export type AreaKind = 'clubhouse' | 'podium' | 'common';
 
 /** Ideas offered as one-tap chips for the "other areas" list. */
 export const OTHER_AREA_SUGGESTIONS = ['Parking', 'Gym', 'Swimming pool', 'Landscape', 'STP', 'Pump room', 'Security cabin', 'Entrance lobby'];
@@ -39,8 +41,6 @@ export function areaFloorLabel(n: number): string {
 export interface TowerAreasConfig {
   /** Levels below ground to have in the tower (existing ones are kept). */
   basements: number;
-  /** Podium levels (1..N). */
-  podium: number;
   /** The tower's own terrace. */
   terrace: boolean;
 }
@@ -50,8 +50,22 @@ export function planTowerAreas(cfg: TowerAreasConfig, existing: Iterable<number>
   const have = new Set(existing);
   const want: FloorSpec[] = [];
   for (let n = -whole(cfg.basements, 10); n < 0; n++) want.push({ number: n, label: floorLabel(n) });
-  for (let i = 1; i <= whole(cfg.podium, MAX_PODIUM); i++) want.push({ number: PODIUM_BASE + i, label: `Podium ${i}` });
   if (cfg.terrace) want.push({ number: TERRACE_NUMBER, label: 'Terrace' });
+  return want.filter(f => !have.has(f.number));
+}
+
+export interface PodiumConfig {
+  /** Podium levels (1..N). */
+  levels: number;
+  /** A terrace on top of the podium. */
+  terrace: boolean;
+}
+
+export function planPodium(cfg: PodiumConfig, existing: Iterable<number>): FloorSpec[] {
+  const have = new Set(existing);
+  const want: FloorSpec[] = [];
+  for (let i = 1; i <= whole(cfg.levels, MAX_PODIUM); i++) want.push({ number: PODIUM_BASE + i, label: `Podium ${i}` });
+  if (cfg.terrace) want.push({ number: TERRACE_NUMBER, label: 'Podium Terrace' });
   return want.filter(f => !have.has(f.number));
 }
 
@@ -89,5 +103,5 @@ export function planOtherAreas(names: string[], existing: { number: number; labe
   return out;
 }
 
-/** True for the clubhouse / other-areas containers, which are not towers. */
-export const isAreaContainer = (t: { areaKind?: string | null }): boolean => t.areaKind === 'clubhouse' || t.areaKind === 'common';
+/** True for the clubhouse / podium / other-areas containers, which are not towers. */
+export const isAreaContainer = (t: { areaKind?: string | null }): boolean => t.areaKind === 'clubhouse' || t.areaKind === 'podium' || t.areaKind === 'common';

@@ -1,25 +1,38 @@
 import { describe, expect, it } from 'vitest';
 import {
-  areaFloorLabel, isAreaContainer, planClubhouse, planOtherAreas, planTowerAreas, OTHER_BASE, TERRACE_NUMBER,
+  areaFloorLabel, isAreaContainer, planClubhouse, planOtherAreas, planPodium, planTowerAreas, OTHER_BASE, TERRACE_NUMBER,
 } from './nonTowerAreas';
 import { floorRank } from './floorNaming';
 
 describe('tower areas', () => {
-  it('plans basements, podium levels and the tower terrace', () => {
-    const plan = planTowerAreas({ basements: 2, podium: 2, terrace: true }, []);
-    expect(plan.map(f => f.label)).toEqual(['Basement 2', 'Basement 1', 'Podium 1', 'Podium 2', 'Terrace']);
-    expect(plan.map(f => f.number)).toEqual([-2, -1, 101, 102, TERRACE_NUMBER]);
+  it('plans basements and the tower terrace, and no podium', () => {
+    const plan = planTowerAreas({ basements: 2, terrace: true }, []);
+    expect(plan.map(f => f.label)).toEqual(['Basement 2', 'Basement 1', 'Terrace']);
+    expect(plan.map(f => f.number)).toEqual([-2, -1, TERRACE_NUMBER]);
   });
 
   it('skips what the tower already has, so running it twice adds nothing', () => {
-    const first = planTowerAreas({ basements: 1, podium: 0, terrace: true }, [0, 1, 2]);
+    const first = planTowerAreas({ basements: 1, terrace: true }, [0, 1, 2]);
     expect(first.map(f => f.number)).toEqual([-1, TERRACE_NUMBER]);
-    expect(planTowerAreas({ basements: 1, podium: 0, terrace: true }, [0, 1, 2, -1, TERRACE_NUMBER])).toEqual([]);
+    expect(planTowerAreas({ basements: 1, terrace: true }, [0, 1, 2, -1, TERRACE_NUMBER])).toEqual([]);
   });
 
   it('cleans odd input', () => {
-    expect(planTowerAreas({ basements: -3, podium: Number.NaN, terrace: false }, [])).toEqual([]);
-    expect(planTowerAreas({ basements: 99, podium: 0, terrace: false }, [])).toHaveLength(10);
+    expect(planTowerAreas({ basements: -3, terrace: false }, [])).toEqual([]);
+    expect(planTowerAreas({ basements: 99, terrace: false }, [])).toHaveLength(10);
+  });
+});
+
+describe('podium', () => {
+  it('has its own levels and an optional podium terrace', () => {
+    const plan = planPodium({ levels: 2, terrace: true }, []);
+    expect(plan.map(f => f.label)).toEqual(['Podium 1', 'Podium 2', 'Podium Terrace']);
+    expect(plan.map(f => f.number)).toEqual([101, 102, TERRACE_NUMBER]);
+  });
+
+  it('adds only the missing levels and leaves the terrace out when off', () => {
+    expect(planPodium({ levels: 3, terrace: false }, [101]).map(f => f.label)).toEqual(['Podium 2', 'Podium 3']);
+    expect(planPodium({ levels: Number.NaN, terrace: false }, [])).toEqual([]);
   });
 });
 
@@ -67,6 +80,7 @@ describe('naming and ordering', () => {
   it('recognises the area containers', () => {
     expect(isAreaContainer({ areaKind: 'clubhouse' })).toBe(true);
     expect(isAreaContainer({ areaKind: 'common' })).toBe(true);
+    expect(isAreaContainer({ areaKind: 'podium' })).toBe(true);
     expect(isAreaContainer({})).toBe(false);
   });
 });

@@ -8,7 +8,7 @@ import { colors } from '@theme/tokens';
 import { useWorkflowStore } from '@store/workflowStore';
 import {
   CLUBHOUSE_NAME, MAX_CLUBHOUSE_FLOORS, MAX_OTHER_AREAS, MAX_PODIUM, OTHER_AREAS_NAME, OTHER_AREA_SUGGESTIONS,
-  isAreaContainer, planClubhouse, planOtherAreas, planTowerAreas, type FloorSpec,
+  PODIUM_NAME, isAreaContainer, planClubhouse, planOtherAreas, planPodium, planTowerAreas, type FloorSpec,
 } from '@/utils/nonTowerAreas';
 import { MAX_BASEMENTS } from '@/utils/floorNaming';
 
@@ -36,14 +36,17 @@ export default function NonTowerAreasDialog({ projectId, open, onClose }: { proj
     [towers, projectId],
   );
   const clubhouse = towers.find(t => t.projectId === projectId && t.areaKind === 'clubhouse');
+  const podiumBox = towers.find(t => t.projectId === projectId && t.areaKind === 'podium');
   const other = towers.find(t => t.projectId === projectId && t.areaKind === 'common');
 
   const [tab, setTab] = useState(0);
-  // Towers: basements, podium, and the tower's own terrace
+  // Towers: basements and the tower's own terrace
   const [towerId, setTowerId] = useState<string>(ALL);
   const [tBase, setTBase] = useState('0');
-  const [tPodium, setTPodium] = useState('0');
   const [tTerrace, setTTerrace] = useState(true);
+  // Podium (its own group, like the clubhouse)
+  const [pLevels, setPLevels] = useState('1');
+  const [pTerrace, setPTerrace] = useState(false);
   // Clubhouse
   const [cOn, setCOn] = useState(false);
   const [cBase, setCBase] = useState('0');
@@ -59,9 +62,11 @@ export default function NonTowerAreasDialog({ projectId, open, onClose }: { proj
 
   const towerPlans = targets.map(t => ({
     tower: t,
-    specs: planTowerAreas({ basements: count(tBase, MAX_BASEMENTS), podium: count(tPodium, MAX_PODIUM), terrace: tTerrace }, numbersOf(t.id)),
+    specs: planTowerAreas({ basements: count(tBase, MAX_BASEMENTS), terrace: tTerrace }, numbersOf(t.id)),
   }));
   const towerAdds = towerPlans.reduce((n, p) => n + p.specs.length, 0);
+
+  const podiumSpecs = planPodium({ levels: count(pLevels, MAX_PODIUM), terrace: pTerrace }, numbersOf(podiumBox?.id));
 
   const clubSpecs = planClubhouse(
     { basements: count(cBase, MAX_BASEMENTS), ground: cGround, above: count(cAbove, MAX_CLUBHOUSE_FLOORS), terrace: cTerrace },
@@ -76,7 +81,7 @@ export default function NonTowerAreasDialog({ projectId, open, onClose }: { proj
     setDraft('');
   };
 
-  const canSave = tab === 0 ? towerAdds > 0 : tab === 1 ? cOn && clubSpecs.length > 0 : otherSpecs.length > 0;
+  const canSave = tab === 0 ? towerAdds > 0 : tab === 1 ? cOn && clubSpecs.length > 0 : tab === 2 ? podiumSpecs.length > 0 : otherSpecs.length > 0;
 
   function save() {
     if (tab === 0) {
@@ -85,6 +90,9 @@ export default function NonTowerAreasDialog({ projectId, open, onClose }: { proj
       const id = clubhouse?.id ?? createTower(projectId, CLUBHOUSE_NAME, 0, 'clubhouse');
       for (const f of clubSpecs) createFloor(id, f.number, f.label);
       setCOn(false);
+    } else if (tab === 2) {
+      const id = podiumBox?.id ?? createTower(projectId, PODIUM_NAME, 0, 'podium');
+      for (const f of podiumSpecs) createFloor(id, f.number, f.label);
     } else {
       const id = other?.id ?? createTower(projectId, OTHER_AREAS_NAME, 0, 'common');
       for (const f of otherSpecs) createFloor(id, f.number, f.label);
@@ -105,23 +113,21 @@ export default function NonTowerAreasDialog({ projectId, open, onClose }: { proj
       <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" scrollButtons="auto" sx={{ px: 2, minHeight: 40, '& .MuiTab-root': { textTransform: 'none', fontWeight: 600, minHeight: 40 } }}>
         <Tab label="Tower areas" data-testid="areas-tab-tower" />
         <Tab label="Clubhouse" data-testid="areas-tab-clubhouse" />
+        <Tab label="Podium" data-testid="areas-tab-podium" />
         <Tab label="Other areas" data-testid="areas-tab-other" />
       </Tabs>
       <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: '16px !important' }}>
         {tab === 0 && (
           <>
             {projectTowers.length === 0 ? (
-              <Typography sx={{ fontSize: '0.875rem', color: colors.textMuted }}>Add a tower first. Basements, podium and terrace belong to a tower.</Typography>
+              <Typography sx={{ fontSize: '0.875rem', color: colors.textMuted }}>Add a tower first. Basements and the terrace belong to a tower.</Typography>
             ) : (
               <>
                 <TextField select label="Apply to" value={towerId} onChange={e => setTowerId(e.target.value)} sx={field} data-testid="areas-tower-select">
                   <MenuItem value={ALL}>All towers ({projectTowers.length})</MenuItem>
                   {projectTowers.map(t => <MenuItem key={t.id} value={t.id}>{t.name}</MenuItem>)}
                 </TextField>
-                <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2 }}>
-                  <TextField label="Basement levels" type="number" value={tBase} onChange={e => setTBase(e.target.value)} helperText="Levels below ground" slotProps={{ htmlInput: { min: 0, max: MAX_BASEMENTS } }} sx={field} />
-                  <TextField label="Podium levels" type="number" value={tPodium} onChange={e => setTPodium(e.target.value)} helperText="Levels of podium" slotProps={{ htmlInput: { min: 0, max: MAX_PODIUM } }} sx={field} />
-                </Box>
+                <TextField label="Basement levels" type="number" value={tBase} onChange={e => setTBase(e.target.value)} helperText="Levels below ground" slotProps={{ htmlInput: { min: 0, max: MAX_BASEMENTS } }} sx={field} />
                 <FormControlLabel control={<Switch checked={tTerrace} onChange={e => setTTerrace(e.target.checked)} />} label="Tower terrace (each tower has its own)" />
                 {preview(towerPlans.length > 1
                   ? `${plural(towerAdds, 'area')} to add across ${plural(towerPlans.length, 'tower')}`
@@ -154,6 +160,19 @@ export default function NonTowerAreasDialog({ projectId, open, onClose }: { proj
         )}
 
         {tab === 2 && (
+          <>
+            <TextField label="Podium levels" type="number" value={pLevels} onChange={e => setPLevels(e.target.value)} helperText="Podium 1 up to this" slotProps={{ htmlInput: { min: 0, max: MAX_PODIUM } }} sx={field} />
+            <FormControlLabel control={<Switch checked={pTerrace} onChange={e => setPTerrace(e.target.checked)} />} label="Podium terrace" />
+            {preview(summary(podiumSpecs))}
+            {podiumBox && (
+              <Typography sx={{ fontSize: '0.75rem', color: colors.textMuted }}>
+                Already set up: {plural(numbersOf(podiumBox.id).length, 'podium area')}.
+              </Typography>
+            )}
+          </>
+        )}
+
+        {tab === 3 && (
           <>
             <Typography sx={{ fontSize: '0.8125rem', color: colors.textMuted }}>Anything else to track that is not part of a tower or the clubhouse.</Typography>
             <Box sx={{ display: 'flex', gap: 1 }}>
