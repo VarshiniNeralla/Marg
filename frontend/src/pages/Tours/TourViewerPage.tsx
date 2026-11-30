@@ -2156,7 +2156,19 @@ export default function TourViewerPage() {
               error={noteError}
               onSave={saveNote}
               onToggleResolved={(n) => reviewNotes.update.mutate({ id: n.id, resolved: !n.resolved }, { onError: (e) => setNoteError(noteErrorMessage(e)) })}
-              onDelete={(n) => reviewNotes.remove.mutate(n.id, { onError: (e) => setNoteError(noteErrorMessage(e)) })}
+              onDelete={(n) => {
+                setSelectedNoteId(prev => (prev === n.id ? null : prev));
+                reviewNotes.remove.mutate(n.id, { onError: (e) => setNoteError(noteErrorMessage(e)) });
+              }}
+              onEditText={async (n, text) => {
+                setNoteError('');
+                try { await reviewNotes.update.mutateAsync({ id: n.id, text }); return true; }
+                catch (e) { setNoteError(noteErrorMessage(e)); return false; }
+              }}
+              onRemoveDrawing={(n) => {
+                setNoteError('');
+                reviewNotes.update.mutate({ id: n.id, removeAnnotation: true }, { onError: (e) => setNoteError(noteErrorMessage(e)) });
+              }}
             />
           </Box>
         )}

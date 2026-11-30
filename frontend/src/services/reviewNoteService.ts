@@ -56,7 +56,7 @@ export const reviewNoteService = {
     return data.data!;
   },
 
-  async update(noteId: string, payload: { text?: string; resolved?: boolean }): Promise<ReviewNote> {
+  async update(noteId: string, payload: { text?: string; resolved?: boolean; removeAnnotation?: boolean }): Promise<ReviewNote> {
     const { data } = await apiClient.put<ApiResponse<ReviewNote>>(`/review-notes/${noteId}`, payload);
     return data.data!;
   },

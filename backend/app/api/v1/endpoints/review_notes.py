@@ -201,9 +201,18 @@ async def update_review_note(note_id: str, payload: dict[str, Any], ctx: CallerC
     _require_manager(ctx)
     doc = await _find_note(db, ctx, note_id)
     changes: dict[str, Any] = {}
-    if "text" in payload:
-        # keep a drawing's note valid even when its words are cleared
-        changes["text"] = clean_text(payload.get("text"), required=not doc.get("annotation"))
+    # A manager can take the drawing off a note and keep the comment ("removeAnnotation"). Only the drawing goes; the
+    # photo itself is never touched.
+    remove_drawing = bool(payload.get("removeAnnotation")) and bool(doc.get("annotation"))
+    keeps_drawing = bool(doc.get("annotation")) and not remove_drawing
+    if "text" in payload or remove_drawing:
+        text_in = payload.get("text") if "text" in payload else doc.get("text")
+        if remove_drawing and not str(text_in or "").strip():
+            raise ValidationException("This note has no comment. Delete the note instead, or write a comment first.")
+        # a drawing keeps its note valid even when the words are cleared; without one, words are needed
+        changes["text"] = clean_text(text_in, required=not keeps_drawing)
+    if remove_drawing:
+        changes["annotation"] = None
     if "resolved" in payload:
         changes["resolved"] = bool(payload.get("resolved"))
     if not changes:

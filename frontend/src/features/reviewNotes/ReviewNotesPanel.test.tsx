@@ -54,6 +54,27 @@ describe('review notes panel', () => {
     expect(html({ canAnnotate: false })).not.toContain('data-testid="annotate-start"');
   });
 
+  it('a manager sees Edit and Delete on every note, and Remove drawing only on a drawn note that has a comment', () => {
+    const drawn = note({ id: 'd1', annotation: { space: 'sphere', shapes: [{ kind: 'rect', color: '#ef4444', points: [[0, 0], [1, 1]] }] } });
+    const plain = html({ notes: [note()], onEditText: async () => true, onRemoveDrawing: () => undefined });
+    expect(plain).toContain('data-testid="note-edit"');
+    expect(plain).toContain('data-testid="note-delete"');
+    expect(plain).not.toContain('data-testid="note-remove-drawing"');
+
+    const withDrawing = html({ notes: [drawn], onEditText: async () => true, onRemoveDrawing: () => undefined });
+    expect(withDrawing).toContain('data-testid="note-remove-drawing"');
+
+    // a drawing with no comment cannot lose its drawing (it would be empty): only Delete is offered
+    const drawingOnly = html({ notes: [{ ...drawn, text: '' }], onEditText: async () => true, onRemoveDrawing: () => undefined });
+    expect(drawingOnly).not.toContain('data-testid="note-remove-drawing"');
+    expect(drawingOnly).toContain('data-testid="note-delete"');
+  });
+
+  it('others never get the manager actions', () => {
+    const h = html({ canWrite: false, notes: [note()], onEditText: async () => true, onRemoveDrawing: () => undefined });
+    for (const id of ['note-edit', 'note-delete', 'note-remove-drawing']) expect(h).not.toContain(`data-testid="${id}"`);
+  });
+
   it('shows a save error', () => {
     expect(html({ error: 'Only managers can add or change review notes' })).toContain('Only managers can add');
   });
