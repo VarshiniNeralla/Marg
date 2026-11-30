@@ -5,6 +5,7 @@ import {
   angularDistanceDeg, arrowHead, dragIsBigEnough, ellipseOutline, MAX_SHAPES, rectOutline, shortLabel, simplifyPen,
   type Annotation, type AnnotationSpace, type Pt, type Shape,
 } from '@/utils/annotationGeometry';
+import { imageToWorld, worldToImage, type FrameViewer } from '@/utils/annotationFrame';
 
 export type AnnotateTool = 'move' | 'rect' | 'ellipse' | 'arrow' | 'pen';
 
@@ -88,6 +89,19 @@ export default function AnnotationLayer({ space, viewer, notes, selectedId, onSe
     } catch { return null; }
   }, [space, viewer, size.w, size.h]);
 
+  // A saved point is in the IMAGE frame (new 360 drawings: where on the picture) or in the viewer's own frame (older
+  // notes, and flat photos where the two are the same thing). The viewer projects viewer-frame points only.
+  const toViewerFrame = useCallback((p: Pt, frame: 'image' | undefined): Pt | null => {
+    if (space !== 'sphere' || frame !== 'image') return p;
+    return viewer ? imageToWorld(viewer as unknown as FrameViewer, p) : null;
+  }, [space, viewer]);
+
+  const projectSaved = useCallback((p: Pt, frame: 'image' | undefined): Screen | null => {
+    const q = toViewerFrame(p, frame);
+    return q ? project(q) : null;
+  }, [toViewerFrame, project]);
+
+  // New drawings are stored in the image frame, so they land on the same spot of the picture for everyone.
   const unproject = useCallback((s: Pt): Pt | null => {
     if (space === 'flat') {
       if (!size.w || !size.h) return null;
@@ -96,7 +110,8 @@ export default function AnnotationLayer({ space, viewer, notes, selectedId, onSe
     if (!viewer) return null;
     try {
       const c = viewer.dataHelper.viewerCoordsToSphericalCoords({ x: s[0], y: s[1] });
-      return Number.isFinite(c.yaw) && Number.isFinite(c.pitch) ? [c.yaw * DEG, c.pitch * DEG] : null;
+      if (!c || !Number.isFinite(c.yaw) || !Number.isFinite(c.pitch)) return null;
+      return worldToImage(viewer as unknown as FrameViewer, [c.yaw * DEG, c.pitch * DEG]);
     } catch { return null; }
   }, [space, viewer, size.w, size.h]);
 
@@ -160,8 +175,8 @@ export default function AnnotationLayer({ space, viewer, notes, selectedId, onSe
     return close && d ? `${d}Z` : d;
   };
 
-  const renderShape = (shape: Shape, key: string, opts: { selected?: boolean; dim?: boolean }) => {
-    const proj = shape.points.map(project);
+  const renderShape = (shape: Shape, key: string, opts: { selected?: boolean; dim?: boolean }, frame: 'image' | undefined) => {
+    const proj = shape.points.map(p => projectSaved(p, frame));
     const stroke = shape.color;
     const w = opts.selected ? 4 : 2.75;
     const common = { fill: 'none', strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, opacity: opts.dim ? 0.45 : 1 };
@@ -192,7 +207,7 @@ export default function AnnotationLayer({ space, viewer, notes, selectedId, onSe
 
   const renderChip = (n: LayerNote) => {
     const pts: Screen[] = [];
-    for (const s of n.annotation.shapes) for (const p of s.points) { const q = project(p); if (q) pts.push(q); }
+    for (const s of n.annotation.shapes) for (const p of s.points) { const q = projectSaved(p, n.annotation.frame); if (q) pts.push(q); }
     if (!pts.length) return null;
     const top = pts.reduce((a, b) => (b.y < a.y ? b : a), pts[0]);
     const label = shortLabel(n.text, 40);
@@ -255,8 +270,8 @@ export default function AnnotationLayer({ space, viewer, notes, selectedId, onSe
       style={{ position: 'absolute', inset: 0, zIndex: 6, pointerEvents: 'none', overflow: 'hidden' }}
     >
       <svg width={size.w} height={size.h} style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>
-        {notes.map(n => n.annotation.shapes.map((s, i) => renderShape(s, `${n.id}-${i}`, { selected: n.id === selectedId, dim: !!selectedId && n.id !== selectedId || n.resolved && n.id !== selectedId })))}
-        {draft?.shapes.map((s, i) => renderShape(s, `draft-${i}`, {}))}
+        {notes.map(n => n.annotation.shapes.map((s, i) => renderShape(s, `${n.id}-${i}`, { selected: n.id === selectedId, dim: !!selectedId && n.id !== selectedId || n.resolved && n.id !== selectedId }, n.annotation.frame)))}
+        {draft?.shapes.map((s, i) => renderShape(s, `draft-${i}`, {}, 'image'))}
         {liveRender()}
         {notes.map(renderChip)}
         {drawing && (

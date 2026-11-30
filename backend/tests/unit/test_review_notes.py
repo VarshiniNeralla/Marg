@@ -55,3 +55,25 @@ def test_bad_annotations_are_rejected(bad):
 def test_too_many_shapes_rejected():
     with pytest.raises(ValidationException):
         clean_shapes({"space": "sphere", "shapes": [_rect()] * (MAX_SHAPES + 1)})
+
+
+def test_image_frame_points_are_fractions_of_the_picture_and_keep_their_precision():
+    out = clean_shapes({
+        "space": "sphere", "frame": "image", "focus": [0.4123456, 0.6],
+        "shapes": [{"kind": "rect", "color": "#ef4444", "points": [[0.25, 0.4], [0.5, 1.7], [-0.2, 0.5]]}],
+    })
+    assert out["frame"] == "image"
+    assert out["focus"] == [0.412346, 0.6]                       # kept to a millionth, not rounded away
+    assert out["shapes"][0]["points"] == [[0.25, 0.4], [0.5, 1.0], [0.0, 0.5]]  # clamped into the picture
+
+
+def test_older_360_notes_stay_in_viewer_degrees_and_a_flat_photo_never_gets_a_frame():
+    legacy = clean_shapes({"space": "sphere", "shapes": [_rect()]})
+    assert "frame" not in legacy and legacy["shapes"][0]["points"][1] == [20.0, 5.0]
+    flat = clean_shapes({"space": "flat", "frame": "image", "shapes": [{"kind": "arrow", "points": [[0.1, 0.1], [0.9, 0.9]]}]})
+    assert "frame" not in flat
+
+
+def test_an_unknown_frame_is_ignored():
+    out = clean_shapes({"space": "sphere", "frame": "world", "shapes": [_rect()]})
+    assert "frame" not in out

@@ -176,3 +176,29 @@ class TestManagerChangesNotesAfterAdding:
             assert (await client.put(f"/api/v1/review-notes/{note['id']}", headers=who, json={"removeAnnotation": True})).status_code == 403
             assert (await client.delete(f"/api/v1/review-notes/{note['id']}", headers=who)).status_code == 403
         assert (await mock_db.review_notes.find_one({}))["annotation"] is not None
+
+
+IMAGE_FRAME = {
+    "space": "sphere",
+    "frame": "image",
+    "focus": [0.42, 0.55],
+    "shapes": [{"kind": "rect", "color": "#ef4444", "points": [[0.40, 0.50], [0.46, 0.50], [0.46, 0.60], [0.40, 0.60], [0.40, 0.50]]}],
+}
+
+
+class TestDrawingsStayOnTheSameSpotOfThePhoto:
+    @pytest.mark.asyncio
+    async def test_a_drawing_saved_on_the_picture_is_read_back_identically_by_every_role(self, client, mock_db):
+        _, mgr = await _user(mock_db, "manager", "m@t.com", "Krishna")
+        _, admin = await _user(mock_db, "admin", "a@t.com", "Admin")
+        fe_id, fe = await _user(mock_db, "field_engineer", "fe@t.com", "Field Eng")
+        await _tour(mock_db, "t1", fe_id)
+        await _note(client, mgr, "t1", "Window not yet installed", IMAGE_FRAME)
+        for who in (mgr, admin, fe):
+            item = (await _list(client, who))["items"][0]
+            assert item["annotation"]["frame"] == "image"
+            assert item["annotation"]["focus"] == [0.42, 0.55]
+            assert item["annotation"]["shapes"] == IMAGE_FRAME["shapes"]
+        # the per-tour list (what the tour viewer loads) carries the same frame
+        rows = (await client.get("/api/v1/tours/t1/review-notes", headers=admin)).json()["data"]
+        assert rows[0]["annotation"]["frame"] == "image" and rows[0]["annotation"]["shapes"] == IMAGE_FRAME["shapes"]
