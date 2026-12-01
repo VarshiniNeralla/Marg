@@ -17,6 +17,12 @@ describe('flatOptionsForProject', () => {
     expect(flatOptionsForProject('my home vipina  ')).toEqual(opts);   // case/spacing tolerant
   });
 
+  it('gives My Home Apas 6 flats then Common Area', () => {
+    expect(flatOptionsForProject('My Home Apas')).toEqual([
+      'Flat 01', 'Flat 02', 'Flat 03', 'Flat 04', 'Flat 05', 'Flat 06', 'Common Area',
+    ]);
+  });
+
   it('every Vipina flat offers the normal flat room list and Common Area keeps its own', () => {
     expect(roomOptionsForFlat('Flat 10')).toEqual(roomOptionsForFlat('Flat 01'));
     expect(roomOptionsForFlat('Common Area')).not.toEqual(roomOptionsForFlat('Flat 01'));
