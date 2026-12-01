@@ -187,6 +187,18 @@ export const workflowApiService = {
     }));
   },
 
+  /** Copy every floor plan and labelled capture point of one tower into another tower of the same project. */
+  async importTowerLayout(targetTowerId: string, sourceTowerId: string): Promise<{
+    floors: WfFloor[];
+    floorPlans: MockFloorPlan[];
+    pins: WfCapturePin[];
+    imported: { floor: string; pins: number; note?: string }[];
+    skipped: { floor: string; reason: string }[];
+    floorsCreated: number;
+  }> {
+    return getData(apiClient.post(`/towers/${targetTowerId}/import-from/${sourceTowerId}`, {}, { timeout: 120_000 }));
+  },
+
   async createDefect(defect: MockDefect): Promise<MockDefect> {
     return getData<MockDefect>(apiClient.post('/defects', defect));
   },

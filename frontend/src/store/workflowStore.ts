@@ -434,6 +434,13 @@ interface WorkflowState {
     targetFloorPlanId?: string;
     sourceFloorPlanId?: string;
   }) => Promise<number>;
+  /** Copy all floor plans + capture points of `sourceTowerId` into `targetTowerId` (same project); additive only. */
+  importTowerLayout: (args: { targetTowerId: string; sourceTowerId: string }) => Promise<{
+    imported: { floor: string; pins: number; note?: string }[];
+    skipped: { floor: string; reason: string }[];
+    floorsCreated: number;
+    pinsCopied: number;
+  }>;
   setFloorPlanPinsVisible: (floorPlanId: string, visible: boolean) => void;
   /** `capturedAtMs` = when the photo was TAKEN (queue time); it, not the upload time, orders the pin numbers. */
   attachCaptureToPin: (pinId: string, fileCount: number, mediaAssets?: UploadedFileResponse[], capturedAtMs?: number) => string;
@@ -2212,6 +2219,65 @@ export const useWorkflowStore = create<WorkflowState>()(
       };
     });
     return copied;
+  },
+
+  async importTowerLayout({ targetTowerId, sourceTowerId }) {
+    const { workflowApiService } = await import('@/services/workflowApiService');
+    const result = await workflowApiService.importTowerLayout(targetTowerId, sourceTowerId);
+    const newFloors = result.floors ?? [];
+    const newPlans = result.floorPlans ?? [];
+    const newPins = result.pins ?? [];
+    const target = get().towers.find(t => t.id === targetTowerId);
+    // The server already saved all of this: merge it into the store directly (no write-queue mirror), adding only
+    // what is new. Anything the tower already had locally is kept exactly as it is.
+    set(s => {
+      const floorIds = new Set(s.floors.map(f => f.id));
+      const planIds = new Set(s.floorPlans.map(fp => fp.id));
+      const pinIds = new Set(s.capturePins.map(p => p.id));
+      const planByFloor = new Map(newPlans.map(fp => [fp.floorId, fp.id]));
+      const added = newFloors.filter(f => !floorIds.has(f.id));
+      return {
+        floors: [
+          ...s.floors.map(f => (planByFloor.has(f.id) && !f.floorPlanId ? { ...f, floorPlanId: planByFloor.get(f.id) } : f)),
+          ...added.map(f => ({ ...f, towerId: targetTowerId, floorPlanId: planByFloor.get(f.id) ?? f.floorPlanId })),
+        ],
+        floorPlans: [...s.floorPlans, ...newPlans.filter(fp => !planIds.has(fp.id))],
+        capturePins: [
+          ...s.capturePins,
+          ...newPins.filter(p => !pinIds.has(p.id)).map((p, index) => ({
+            ...p,
+            floorPlanId: p.floorPlanId,
+            towerId: p.towerId || targetTowerId,
+            projectId: p.projectId || target?.projectId || '',
+            captureIds: p.captureIds ?? [],
+            sequenceNumber: p.sequenceNumber ?? index + 1,
+            label: p.label || p.roomName,
+            isPredefined: true as const,
+            source: (p.source as WfCapturePin['source']) || 'copied',
+            createdBy: p.createdBy ?? 'You',
+            createdAt: typeof p.createdAt === 'string' ? p.createdAt : 'Just now',
+          })),
+        ],
+        towers: result.floorsCreated
+          ? s.towers.map(t => (t.id === targetTowerId ? { ...t, floors: t.floors + result.floorsCreated } : t))
+          : s.towers,
+        projects: result.floorsCreated && target
+          ? s.projects.map(p => (p.id === target.projectId ? { ...p, floors: p.floors + result.floorsCreated, lastUpdated: 'Just now' } : p))
+          : s.projects,
+      };
+    });
+    const source = get().towers.find(t => t.id === sourceTowerId);
+    const pinsCopied = result.imported.reduce((n, i) => n + i.pins, 0);
+    pushAudit(
+      set, 'floor_plan_uploaded', 'floor_plan', targetTowerId, target?.name ?? 'Tower', target?.projectId ?? '',
+      `Imported ${result.imported.length} floor plans and ${pinsCopied} capture points from ${source?.name ?? 'another tower'} into ${target?.name ?? 'this tower'}`,
+    );
+    return {
+      imported: result.imported,
+      skipped: result.skipped,
+      floorsCreated: result.floorsCreated,
+      pinsCopied,
+    };
   },
 
   setFloorPlanPinsVisible(floorPlanId, visible) {
