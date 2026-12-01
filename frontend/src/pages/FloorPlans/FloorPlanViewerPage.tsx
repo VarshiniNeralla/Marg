@@ -1263,16 +1263,13 @@ export default function FloorPlanViewerPage() {
           viewBox={`${vbX} ${vbY} ${vbW} ${vbH}`}
           preserveAspectRatio="none"
         >
-          <defs>
-            {/* Drop shadow filter for the floor plan sheet */}
-            <filter id="fp-shadow" x="-8%" y="-8%" width="116%" height="116%">
-              <feDropShadow dx="0" dy="4" stdDeviation="14" floodColor="rgba(15,23,42,0.20)" />
-            </filter>
-          </defs>
-
           {/* Layer 0: Floor plan image (PDF.js canvas or PNG/JPG) */}
+          {/* Soft sheet shadow from two plain layered rects. A blur filter on a page-sized rect was re-rasterised
+              on every pan/zoom frame (flicker and stutter), so it is drawn without a filter. */}
+          <rect x={-3 / scale} y={(4 - 3) / scale} width={pageSize.w + 6 / scale} height={pageSize.h + 6 / scale} fill="rgb(15,23,42)" fillOpacity={0.06} rx={10 / scale} />
+          <rect x={-1 / scale} y={2 / scale} width={pageSize.w + 2 / scale} height={pageSize.h + 2 / scale} fill="rgb(15,23,42)" fillOpacity={0.10} rx={9 / scale} />
           {/* White background behind image */}
-          <rect x={0} y={0} width={pageSize.w} height={pageSize.h} fill="#ffffff" filter="url(#fp-shadow)" rx={8 / scale} />
+          <rect x={0} y={0} width={pageSize.w} height={pageSize.h} fill="#ffffff" rx={8 / scale} />
           <image
             href={renderedImageUrl}
             x={0} y={0}
