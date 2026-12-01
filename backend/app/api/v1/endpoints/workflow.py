@@ -2558,6 +2558,187 @@ async def copy_pins_from_floor(
     return success_response(data=data, message="Capture points copied")
 
 
+# Fields of a floor plan that identify the record or tie it to its own floor; everything else (the drawing file,
+# its thumbnails, page count, dimensions, cached room map) is carried over to the copy.
+_PLAN_IDENTITY_FIELDS = {
+    "_id", "id", "orgId", "org_id", "createdAt", "created_at", "updatedAt", "updated_at",
+    "projectId", "project_id", "towerId", "tower_id", "floorId", "floor_id", "floorPlanId", "floor_plan_id",
+    "copiedFromFloorPlanId", "floorLabel", "floor_label",
+}
+
+
+async def _labeled_pin_count(db: AsyncIOMotorDatabase, org_id: str, plan: dict[str, Any]) -> int:
+    plan_ids = {str(plan.get("_id") or ""), str(plan.get("id") or "")} - {""}
+    if not plan_ids:
+        return 0
+    return await db["capture_pins"].count_documents({
+        "orgId": org_id,
+        "floorPlanId": {"$in": list(plan_ids)},
+        "flatName": {"$exists": True, "$nin": [None, ""]},
+        "roomName": {"$exists": True, "$nin": [None, ""]},
+    })
+
+
+@router.post(
+    "/towers/{target_tower_id}/import-from/{source_tower_id}",
+    summary="Copy every floor plan and its capture points from another tower of the same project",
+)
+async def import_tower_layout(
+    target_tower_id: str,
+    source_tower_id: str,
+    ctx: CallerContext,
+    db: DB,
+    _plans=Depends(require_permission("floorPlans", "create")),
+    _floors=Depends(require_permission("floors", "create")),
+):
+    """Import all floor plans and labelled capture points of one tower into another, floor by floor (matched by
+    floor number).
+
+    Additive only: a target floor that already has a floor plan or any capture point is left exactly as it is
+    (reported under ``skipped``); a missing target floor is created. Running it again therefore adds nothing new.
+    The copy reuses the source drawing file, so deleting one plan never removes the file the other still uses (see
+    recycle_bin._asset_still_used).
+    """
+    if target_tower_id == source_tower_id:
+        raise ValidationException("Choose a different tower to import from")
+    org_id = ctx.org_id
+    target = await db["towers"].find_one({"_id": _id_filter(target_tower_id), "orgId": org_id})
+    source = await db["towers"].find_one({"_id": _id_filter(source_tower_id), "orgId": org_id})
+    if not target:
+        raise NotFoundException("tower", target_tower_id)
+    if not source:
+        raise NotFoundException("tower", source_tower_id)
+    project_id = str(target.get("projectId") or "")
+    if project_id and str(source.get("projectId") or "") not in ("", project_id):
+        raise ValidationException("Towers can only be imported from the same project")
+
+    def _num(f: dict[str, Any]) -> Optional[int]:
+        try:
+            return int(f.get("number"))
+        except (TypeError, ValueError):
+            return None
+
+    source_floors = await db["floors"].find({"orgId": org_id, "towerId": source_tower_id}).to_list(length=2000)
+    target_floors = await db["floors"].find({"orgId": org_id, "towerId": target_tower_id}).to_list(length=2000)
+    target_by_number = {n: f for f in target_floors if (n := _num(f)) is not None}
+    pins_service = PredefinedPinsService(db)
+    created_by = getattr(ctx, "user_id", None) or getattr(ctx, "email", None)
+    display_name = await _resolve_user_display_name(db, ctx.user_id)
+
+    touched_floors: list[dict[str, Any]] = []
+    new_plans: list[dict[str, Any]] = []
+    new_pins: list[dict[str, Any]] = []
+    imported: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    floors_created = 0
+
+    for src_floor in sorted(source_floors, key=lambda f: (_num(f) is None, _num(f) or 0)):
+        number = _num(src_floor)
+        label = str(src_floor.get("label") or (f"Floor {number}" if number is not None else "Floor"))
+        src_floor_id = str(src_floor.get("id") or src_floor.get("_id") or "")
+        if number is None or not src_floor_id:
+            continue
+        try:
+            plans = await db["floor_plans"].find({"orgId": org_id, "floorId": src_floor_id}).sort("createdAt", -1).to_list(length=50)
+            if not plans:
+                continue  # nothing to import for this floor
+            best, best_count = plans[0], -1
+            for plan in plans:
+                count = await _labeled_pin_count(db, org_id, plan)
+                if count > best_count:
+                    best, best_count = plan, count
+            src_plan_id = str(best.get("id") or best.get("_id") or "")
+
+            tgt_floor = target_by_number.get(number)
+            if tgt_floor:
+                tgt_floor_id = str(tgt_floor.get("id") or tgt_floor.get("_id") or "")
+                if await db["floor_plans"].find_one({"orgId": org_id, "floorId": tgt_floor_id}, {"_id": 1}):
+                    skipped.append({"floor": label, "reason": "already has a floor plan"})
+                    continue
+                if await db["capture_pins"].find_one({"orgId": org_id, "floorId": tgt_floor_id}, {"_id": 1}):
+                    skipped.append({"floor": label, "reason": "already has capture points"})
+                    continue
+            else:
+                tgt_floor_id = f"{target_tower_id}-f{number}-{ObjectId()}"
+                tgt_floor = await _upsert(db, "floors", {
+                    "id": tgt_floor_id, "towerId": target_tower_id, "number": number, "label": label,
+                    **({"projectId": project_id} if project_id else {}),
+                }, ctx)
+                target_by_number[number] = tgt_floor
+                floors_created += 1
+            tgt_label = str(tgt_floor.get("label") or label)
+
+            plan_id = str(ObjectId())
+            payload = {k: v for k, v in best.items() if k not in _PLAN_IDENTITY_FIELDS}
+            payload.update({
+                "id": plan_id,
+                "towerId": target_tower_id,
+                "floorId": tgt_floor_id,
+                "floorLabel": tgt_label,
+                "pinsVisible": True,
+                "pinLayoutStatus": "draft",
+                "needsReannotate": False,
+                "copiedFromFloorPlanId": src_plan_id,
+            })
+            if project_id:
+                payload["projectId"] = project_id
+            elif best.get("projectId"):
+                payload["projectId"] = best.get("projectId")
+            _stamp_uploader(payload, display_name)
+            plan_doc = await _upsert(db, "floor_plans", payload, ctx)
+            await db["floors"].update_one(
+                {"orgId": org_id, "_id": _id_filter(tgt_floor_id)},
+                {"$set": {"floorPlanId": plan_id, "updatedAt": _now()}},
+            )
+            new_plans.append(plan_doc)
+            tgt_floor = {**tgt_floor, "floorPlanId": plan_id}
+            touched_floors.append(_serialise(dict(tgt_floor)))
+
+            pin_count = 0
+            note = ""
+            if best_count > 0:
+                try:
+                    res = await pins_service.copy_pins_from_floor(
+                        org_id=org_id,
+                        target_floor_id=tgt_floor_id,
+                        source_floor_id=src_floor_id,
+                        created_by=created_by,
+                        target_floor_plan_id=plan_id,
+                        source_floor_plan_id=src_plan_id,
+                    )
+                    pins = res.get("pins") or []
+                    new_pins.extend(pins)
+                    pin_count = len(pins)
+                except ValueError as exc:
+                    note = str(exc)
+                    logger.warning("tower import: pins not copied for floor {}: {}", label, exc)
+            imported.append({"floor": label, "pins": pin_count, **({"note": note} if note else {})})
+        except Exception as exc:  # one floor failing must not stop the rest
+            logger.exception("tower import failed for floor {}", label)
+            skipped.append({"floor": label, "reason": f"failed: {exc}"})
+
+    if floors_created:
+        await db["towers"].update_one(
+            {"_id": _id_filter(target_tower_id), "orgId": org_id}, {"$inc": {"floors": floors_created}}
+        )
+        if project_id:
+            await db["projects"].update_one(
+                {"_id": _id_filter(project_id), "orgId": org_id}, {"$inc": {"floors": floors_created}}
+            )
+
+    return success_response(
+        data={
+            "floors": touched_floors,
+            "floorPlans": new_plans,
+            "pins": new_pins,
+            "imported": imported,
+            "skipped": skipped,
+            "floorsCreated": floors_created,
+        },
+        message="Floor plans and capture points imported",
+    )
+
+
 @router.get("/defects", summary="List defects")
 async def list_defects(ctx: CallerContext, db: DB, project_id: Optional[str] = None, skip: int = 0, limit: int = 100):
     filters = {"projectId": project_id} if project_id else None

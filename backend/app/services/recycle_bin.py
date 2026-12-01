@@ -344,9 +344,14 @@ async def _asset_still_used(db: AsyncIOMotorDatabase, org_id: Any, public_id: st
     refs = [{"mediaAssets.public_id": public_id}, {"media_assets.public_id": public_id}, {"public_id": public_id}]
     if await db["captures"].find_one({"orgId": org_id, "$or": refs}, {"_id": 1}):
         return True
+    # A tower import gives the copy its own floor plan record that points at the SAME drawing file, so a live plan
+    # (or one waiting in the bin) can be what keeps a file alive too.
+    if await db["floor_plans"].find_one({"orgId": org_id, "$or": refs}, {"_id": 1}):
+        return True
     in_bin = [{"doc." + list(r)[0]: public_id} for r in refs]
     other = await db[COLLECTION].find_one(
-        {"orgId": org_id, "kind": KIND_CAPTURE, "restoredAt": None, "_id": {"$ne": skip_entry_id}, "$or": in_bin}, {"_id": 1}
+        {"orgId": org_id, "kind": {"$in": [KIND_CAPTURE, KIND_FLOOR_PLAN]}, "restoredAt": None,
+         "_id": {"$ne": skip_entry_id}, "$or": in_bin}, {"_id": 1}
     )
     return other is not None
 
