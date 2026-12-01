@@ -10,6 +10,7 @@ export const PREDEF_FLAT_OPTIONS = [
 /** Projects whose floors have more flats than the standard four (matched by project name). */
 const FLATS_PER_FLOOR_BY_PROJECT: { match: RegExp; flats: number }[] = [
   { match: /vipina/i, flats: 10 }, // My Home Vipina: 10 flats per floor
+  { match: /apas/i, flats: 6 }, // My Home Apas: 6 flats per floor
 ];
 
 /** Flat choices for the "Label capture point" dialog of a project: Flat 01..N, then Common Area. */
