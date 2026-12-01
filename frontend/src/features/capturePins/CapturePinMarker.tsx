@@ -32,7 +32,7 @@ interface CapturePinMarkerProps {
  * Size stays roughly constant on screen, but shrinks when zoomed out / dense
  * so a full-floor view stays readable.
  */
-export default function CapturePinMarker({
+function CapturePinMarkerImpl({
   pin, pageW, pageH, scale, selected, dense = false, annotationOnly = false,
   showSequence = false, sequenceNumber, focus,
 }: CapturePinMarkerProps) {
@@ -95,17 +95,15 @@ export default function CapturePinMarker({
         />
       )}
 
+      {/* A plain offset disc stands in for the old CSS drop-shadow filter: a blur filter on every point was
+          re-rasterised on each pan/zoom frame, which made big plans flicker and stutter. */}
+      <circle cx={cx} cy={cy + 1 / scale} r={r + 0.8 / scale} fill={fill} fillOpacity={0.28} pointerEvents="none" />
       <circle
         cx={cx} cy={cy} r={r}
         fill={fill}
         stroke="#ffffff"
         strokeWidth={1.35}
         vectorEffect="non-scaling-stroke"
-        style={{
-          filter: hasCapture
-            ? 'drop-shadow(0 1px 2px rgba(22,163,74,0.4))'
-            : 'drop-shadow(0 1px 2px rgba(37,99,235,0.4))',
-        }}
       />
 
       {showSequence ? (
@@ -143,3 +141,15 @@ export default function CapturePinMarker({
     </g>
   );
 }
+
+/**
+ * Panning only moves the viewport, so a point does not need to redraw unless something it shows changed. `onSelect`
+ * is not used by the marker (the viewer handles taps itself) and is a fresh closure on every render, so it is left
+ * out of the comparison; including it would defeat the memo.
+ */
+const CapturePinMarker = React.memo(CapturePinMarkerImpl, (a, b) =>
+  a.pin === b.pin && a.pageW === b.pageW && a.pageH === b.pageH && a.scale === b.scale
+  && a.selected === b.selected && a.dense === b.dense && a.annotationOnly === b.annotationOnly
+  && a.showSequence === b.showSequence && a.sequenceNumber === b.sequenceNumber && a.focus === b.focus);
+
+export default CapturePinMarker;
