@@ -1659,11 +1659,11 @@ export default function FloorPlanViewerPage() {
             const flat = p.flatName || flatOptions[0];
             const room = p.roomName || '';
             setAnnotateFlat(flat);
-            if (isCustomRoomName(flat, room)) {
+            if (isCustomRoomName(flat, room, floor?.label)) {
               setAnnotateRoom(PREDEF_ROOM_OTHER);
               setAnnotateCustomRoom(room);
             } else {
-              setAnnotateRoom(room || roomOptionsForFlat(flat)[0] || '');
+              setAnnotateRoom(room || roomOptionsForFlat(flat, floor?.label)[0] || '');
               setAnnotateCustomRoom('');
             }
             setEditingPinId(p.id);
@@ -2075,7 +2075,7 @@ export default function FloorPlanViewerPage() {
               onChange={(e) => {
                 const flat = String(e.target.value);
                 setAnnotateFlat(flat);
-                const rooms = roomOptionsForFlat(flat);
+                const rooms = roomOptionsForFlat(flat, floor?.label);
                 setAnnotateRoom(rooms[0] ?? '');
                 setAnnotateCustomRoom('');
               }}
@@ -2096,7 +2096,7 @@ export default function FloorPlanViewerPage() {
               size="small"
               displayEmpty
               value={
-                annotateRoom === PREDEF_ROOM_OTHER || isCustomRoomName(annotateFlat, annotateRoom)
+                annotateRoom === PREDEF_ROOM_OTHER || isCustomRoomName(annotateFlat, annotateRoom, floor?.label)
                   ? PREDEF_ROOM_OTHER
                   : annotateRoom
               }
@@ -2108,12 +2108,12 @@ export default function FloorPlanViewerPage() {
               sx={{ borderRadius: '10px', fontSize: '0.9375rem', fontWeight: 500 }}
               MenuProps={{ slotProps: { paper: { sx: { maxHeight: 320 } } } }}
             >
-              {roomOptionsForFlat(annotateFlat).map(r => (
+              {roomOptionsForFlat(annotateFlat, floor?.label).map(r => (
                 <MenuItem key={r} value={r} sx={{ fontSize: '0.9375rem' }}>{r}</MenuItem>
               ))}
             </Select>
           </Box>
-          {(annotateRoom === PREDEF_ROOM_OTHER || isCustomRoomName(annotateFlat, annotateRoom)) && (
+          {(annotateRoom === PREDEF_ROOM_OTHER || isCustomRoomName(annotateFlat, annotateRoom, floor?.label)) && (
             <Box>
               <Typography sx={{ fontSize: '0.8125rem', fontWeight: 600, color: P.strong, mb: 0.75 }}>
                 Custom room name
