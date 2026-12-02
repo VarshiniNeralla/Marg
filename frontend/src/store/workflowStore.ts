@@ -443,8 +443,13 @@ interface WorkflowState {
   }>;
   /** Copy one floor's labelled points onto several floors that have a plan but no points; additive only. */
   bulkCopyPinsToFloors: (args: {
-    sourceFloorId: string; sourceFloorPlanId?: string; targetFloorIds: string[]; onProgress?: (done: number, total: number) => void;
-  }) => Promise<{ copied: { floor: string; pins: number }[]; skipped: { floor: string; reason: string }[]; pinsCopied: number }>;
+    sourceFloorId: string; sourceFloorPlanId?: string; targetFloorIds: string[]; replaceExisting?: boolean;
+    onProgress?: (done: number, total: number) => void;
+  }) => Promise<{
+    copied: { floor: string; pins: number; replaced: number; keptWithPhotos: number }[];
+    skipped: { floor: string; reason: string }[];
+    pinsCopied: number;
+  }>;
   /** Re-read the server's data and merge it in (after a bulk operation, whatever its outcome). */
   resyncFromServer: () => Promise<void>;
   setFloorPlanPinsVisible: (floorPlanId: string, visible: boolean) => void;
@@ -2375,10 +2380,10 @@ export const useWorkflowStore = create<WorkflowState>()(
     return { imported, skipped, floorsCreated, pinsCopied };
   },
 
-  async bulkCopyPinsToFloors({ sourceFloorId, sourceFloorPlanId, targetFloorIds, onProgress }) {
+  async bulkCopyPinsToFloors({ sourceFloorId, sourceFloorPlanId, targetFloorIds, replaceExisting, onProgress }) {
     const { workflowApiService } = await import('@/services/workflowApiService');
     const filledBefore = new Set(targetFloorIds.filter(id => get().capturePins.some(p => p.floorId === id)));
-    const copied: { floor: string; pins: number }[] = [];
+    const copied: { floor: string; pins: number; replaced: number; keptWithPhotos: number }[] = [];
     const skipped: { floor: string; reason: string }[] = [];
     let done = 0;
     let failure: unknown = null;
@@ -2386,11 +2391,47 @@ export const useWorkflowStore = create<WorkflowState>()(
       const batch = targetFloorIds.slice(i, i + PIN_COPY_BATCH);
       try {
         const { value: res, attempts } = await withRetry(
-          () => workflowApiService.bulkCopyPins({ sourceFloorId, sourceFloorPlanId, targetFloorIds: batch }),
+          () => workflowApiService.bulkCopyPins({ sourceFloorId, sourceFloorPlanId, targetFloorIds: batch, replaceExisting }),
         );
-        copied.push(...res.copied.map(c => ({ floor: c.floor, pins: c.pins })));
+        // Show the result here at once. A replaced floor first drops its empty layout points (and tombstones them so
+        // a later sync cannot bring them back); points that hold photos are never touched.
+        const replacedFloors = new Set(res.copied.filter(c => (c.replaced ?? 0) > 0).map(c => c.floorId));
+        if (replacedFloors.size) {
+          const drop = get().capturePins
+            .filter(p => replacedFloors.has(p.floorId) && (p.captureIds?.length ?? 0) === 0 && (p.isPredefined || (p.flatName && p.roomName)))
+            .map(p => p.id);
+          if (drop.length) addTombstones(...drop);
+        }
+        set(st => {
+          const dropped = new Set(
+            replacedFloors.size
+              ? st.capturePins
+                .filter(p => replacedFloors.has(p.floorId) && (p.captureIds?.length ?? 0) === 0 && (p.isPredefined || (p.flatName && p.roomName)))
+                .map(p => p.id)
+              : [],
+          );
+          const have = new Set(st.capturePins.filter(p => !dropped.has(p.id)).map(p => p.id));
+          const planByFloor = new Map(res.copied.map(c => [c.floorId, c.floorPlanId]));
+          return {
+            capturePins: [
+              ...st.capturePins.filter(p => !dropped.has(p.id)),
+              ...(res.pins ?? []).filter(p => !have.has(p.id)).map((p, index) => ({
+                ...p,
+                floorPlanId: p.floorPlanId || planByFloor.get(p.floorId) || '',
+                captureIds: p.captureIds ?? [],
+                sequenceNumber: p.sequenceNumber ?? index + 1,
+                label: p.label || p.roomName,
+                isPredefined: true as const,
+                source: (p.source as WfCapturePin['source']) || 'copied',
+                createdBy: p.createdBy ?? 'You',
+                createdAt: typeof p.createdAt === 'string' ? p.createdAt : 'Just now',
+              })),
+            ],
+          };
+        });
+        copied.push(...res.copied.map(c => ({ floor: c.floor, pins: c.pins, replaced: c.replaced ?? 0, keptWithPhotos: c.keptWithPhotos ?? 0 })));
         for (const sk of res.skipped) {
-          if (attempts > 1 && /already has capture points/.test(sk.reason) && !filledBefore.has(sk.floorId)) copied.push({ floor: sk.floor, pins: 0 });
+          if (attempts > 1 && /already has capture points/.test(sk.reason) && !filledBefore.has(sk.floorId)) copied.push({ floor: sk.floor, pins: 0, replaced: 0, keptWithPhotos: 0 });
           else skipped.push({ floor: sk.floor, reason: sk.reason });
         }
       } catch (err) {

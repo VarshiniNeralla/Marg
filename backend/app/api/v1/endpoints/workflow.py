@@ -2757,13 +2757,20 @@ async def bulk_copy_pins_to_floors(
     db: DB,
     _=Depends(require_permission("floorPlans", "edit")),
 ):
-    """Additive only: a target floor that already has any capture point, or has no floor plan, is skipped and
-    reported; nothing on it is changed or deleted. A floor that was already filled by an earlier (interrupted)
-    attempt is therefore reported as skipped, which makes the whole call safe to repeat."""
+    """Copy one floor's labelled points onto other floors.
+
+    Default (import): a target floor that already has any capture point, or has no floor plan, is skipped and
+    reported; nothing on it is changed or deleted.
+
+    With ``replaceExisting``: a target floor that already has points gets the new layout instead. The old points
+    are first saved whole to ``capture_pin_backups`` (so they can be restored), points that already hold photos
+    are never removed (the copy service keeps them), and only empty layout points are replaced. A floor with no
+    plan is still skipped."""
     org_id = ctx.org_id
     source_floor_id = str(payload.get("sourceFloorId") or "").strip()
     source_plan_id = str(payload.get("sourceFloorPlanId") or "").strip() or None
     target_ids = [str(t).strip() for t in (payload.get("targetFloorIds") or []) if str(t).strip()]
+    replace_existing = bool(payload.get("replaceExisting"))
     if not source_floor_id:
         raise ValidationException("sourceFloorId is required")
     if not target_ids:
@@ -2792,10 +2799,33 @@ async def bulk_copy_pins_to_floors(
             if not plan:
                 skipped.append({"floorId": target_id, "floor": label, "reason": "no floor plan uploaded"})
                 continue
-            if await db["capture_pins"].find_one({"orgId": org_id, "floorId": target_id}, {"_id": 1}):
+            existing_pins = await db["capture_pins"].find({"orgId": org_id, "floorId": target_id}).to_list(length=5000)
+            if existing_pins and not replace_existing:
                 skipped.append({"floorId": target_id, "floor": label, "reason": "already has capture points"})
                 continue
             plan_id = str(plan.get("id") or plan.get("_id") or "")
+            replaced = 0
+            kept_with_photos = 0
+            if existing_pins:
+                # Work on the plan that actually owns the floor's points, so none are left behind on an older record.
+                owners: dict[str, int] = {}
+                for pin in existing_pins:
+                    owner = str(pin.get("floorPlanId") or "")
+                    if owner:
+                        owners[owner] = owners.get(owner, 0) + 1
+                if owners:
+                    top = max(owners, key=lambda k: owners[k])
+                    owned = await db["floor_plans"].find_one(
+                        {"orgId": org_id, "floorId": target_id, "$or": [{"id": top}, {"_id": _id_filter(top)}]}
+                    )
+                    if owned:
+                        plan_id = str(owned.get("id") or owned.get("_id") or plan_id)
+                kept_with_photos = sum(1 for pin in existing_pins if (pin.get("captureIds") or pin.get("capture_ids")))
+                replaced = len(existing_pins) - kept_with_photos
+                await db["capture_pin_backups"].insert_one({
+                    "orgId": org_id, "floorId": target_id, "floorPlanId": plan_id, "reason": "bulk replace",
+                    "pins": existing_pins, "createdBy": created_by, "createdAt": _now(),
+                })
             res = await pins_service.copy_pins_from_floor(
                 org_id=org_id,
                 target_floor_id=target_id,
@@ -2806,7 +2836,10 @@ async def bulk_copy_pins_to_floors(
             )
             pins = res.get("pins") or []
             all_pins.extend(pins)
-            copied.append({"floorId": target_id, "floor": label, "floorPlanId": plan_id, "pins": len(pins)})
+            copied.append({
+                "floorId": target_id, "floor": label, "floorPlanId": plan_id, "pins": len(pins),
+                "replaced": replaced, "keptWithPhotos": kept_with_photos,
+            })
         except ValueError as exc:
             skipped.append({"floorId": target_id, "floor": label, "reason": str(exc)})
         except Exception as exc:  # one floor failing must not stop the rest

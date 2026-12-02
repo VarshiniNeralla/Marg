@@ -200,9 +200,9 @@ export const workflowApiService = {
   },
 
   /** Copy one floor's labelled points onto other floors (only those with a plan and no points yet). */
-  async bulkCopyPins(body: { sourceFloorId: string; sourceFloorPlanId?: string; targetFloorIds: string[] }): Promise<{
+  async bulkCopyPins(body: { sourceFloorId: string; sourceFloorPlanId?: string; targetFloorIds: string[]; replaceExisting?: boolean }): Promise<{
     pins: WfCapturePin[];
-    copied: { floorId: string; floor: string; floorPlanId: string; pins: number }[];
+    copied: { floorId: string; floor: string; floorPlanId: string; pins: number; replaced?: number; keptWithPhotos?: number }[];
     skipped: { floorId: string; floor: string; reason: string }[];
   }> {
     return getData(apiClient.post('/floor-pins/bulk-copy', body, { timeout: 60_000 }));

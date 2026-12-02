@@ -172,3 +172,27 @@ class TestBulkCopyPoints:
             "sourceFloorId": "t1-f1", "sourceFloorPlanId": "fp-1", "targetFloorIds": ["t1-f2"],
         })).json()["data"]
         assert again["copied"] == [] and await mock_db.capture_pins.count_documents({"floorId": "t1-f2"}) == 2
+
+    @pytest.mark.asyncio
+    async def test_replace_swaps_empty_points_keeps_photo_points_and_backs_up(self, client, mock_db, admin_token):
+        await self._setup(mock_db)
+        await _floor(mock_db, "t1-f5", "t1", 5)
+        await _plan(mock_db, "fp-5", "t1", "t1-f5", "Floor 5")
+        await _pin(mock_db, "empty-5", "fp-5", "t1-f5", "t1", 1, flat="Flat 07", room="Old Room")
+        resp = await client.post(f"{API}/floor-pins/bulk-copy", headers=auth_headers(admin_token), json={
+            "sourceFloorId": "t1-f1", "sourceFloorPlanId": "fp-1", "targetFloorIds": ["t1-f3", "t1-f5"], "replaceExisting": True,
+        })
+        assert resp.status_code == 200, resp.text
+        data = resp.json()["data"]
+        by_floor = {c["floor"]: c for c in data["copied"]}
+        assert by_floor["Floor 5"]["replaced"] == 1 and by_floor["Floor 5"]["keptWithPhotos"] == 0
+        assert by_floor["Floor 3"]["keptWithPhotos"] == 1
+        # The empty point was replaced by the two copied ones; the point holding a photo is untouched.
+        assert await mock_db.capture_pins.find_one({"id": "empty-5"}) is None
+        assert await mock_db.capture_pins.count_documents({"floorId": "t1-f5"}) == 2
+        kept = await mock_db.capture_pins.find_one({"id": "own-3"})
+        assert kept is not None and kept["captureIds"] == ["cap-1"]
+        # Everything that was on the floor before is saved whole, so it can be restored.
+        backup = await mock_db.capture_pin_backups.find_one({"floorId": "t1-f5"})
+        assert [p["id"] for p in backup["pins"]] == ["empty-5"]
+        assert await mock_db.capture_pin_backups.count_documents({"floorId": "t1-f3"}) == 1
