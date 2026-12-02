@@ -122,42 +122,34 @@ export default function FloorListPage() {
       </Box>
 
       {canManagePlans && (
-        <Box
-          data-testid="floor-bulk-tools"
-          sx={{
-            display: 'flex', flexDirection: { xs: 'column', md: 'row' }, alignItems: { xs: 'stretch', md: 'center' },
-            justifyContent: 'space-between', gap: { xs: 1.5, md: 2 }, mb: 2.5, p: { xs: 1.5, sm: 2 },
-            borderRadius: '14px', border: `1px solid ${colors.borderLight}`, backgroundColor: colors.card,
-          }}
-        >
-          <Box sx={{ minWidth: 0 }}>
-            <Typography sx={{ fontSize: '0.875rem', fontWeight: 700, color: colors.textStrong }}>Set up many floors at once</Typography>
-            <Typography sx={{ fontSize: '0.75rem', color: colors.textMuted }}>
-              Reuse plans and capture points instead of repeating them floor by floor. Floors that already have data are never changed.
-            </Typography>
-          </Box>
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, auto)' }, gap: 1, flexShrink: 0 }}>
-            <Button
-              variant="outlined" startIcon={<ContentCopyRounded sx={{ fontSize: 16 }} />} onClick={() => setImportOpen(true)}
-              data-testid="import-from-tower"
-              sx={{ textTransform: 'none', fontWeight: 600, borderRadius: '8px', whiteSpace: 'nowrap', justifyContent: 'flex-start' }}
-            >
-              Import from Tower
-            </Button>
-            <Button
-              variant="outlined" startIcon={<UploadFileRounded sx={{ fontSize: 16 }} />} onClick={() => setBulkOpen(true)}
-              data-testid="bulk-upload-plans"
-              sx={{ textTransform: 'none', fontWeight: 600, borderRadius: '8px', whiteSpace: 'nowrap', justifyContent: 'flex-start' }}
-            >
-              Bulk Upload Plan
-            </Button>
-            <Button
-              variant="outlined" startIcon={<PinDropRounded sx={{ fontSize: 16 }} />} onClick={() => setPointsOpen(true)}
-              data-testid="bulk-copy-points"
-              sx={{ textTransform: 'none', fontWeight: 600, borderRadius: '8px', whiteSpace: 'nowrap', justifyContent: 'flex-start' }}
-            >
-              Copy Points to Floors
-            </Button>
+        <Box data-testid="floor-bulk-tools" sx={{ mb: 3 }}>
+          <Typography sx={{ fontSize: '0.6875rem', fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: colors.textMuted, mb: 1 }}>
+            Set up many floors at once
+          </Typography>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3, 1fr)' }, gap: { xs: 1, sm: 1.5 } }}>
+            {[
+              { id: 'import-from-tower', icon: <ContentCopyRounded />, title: 'Import from Tower', text: 'Copy every plan and its points from another tower', open: () => setImportOpen(true) },
+              { id: 'bulk-upload-plans', icon: <UploadFileRounded />, title: 'Bulk Upload Plan', text: 'One plan file onto many floors', open: () => setBulkOpen(true) },
+              { id: 'bulk-copy-points', icon: <PinDropRounded />, title: 'Copy Points to Floors', text: 'One floor\'s points onto many floors', open: () => setPointsOpen(true) },
+            ].map(t => (
+              <Box
+                key={t.id} role="button" tabIndex={0} data-testid={t.id} onClick={t.open}
+                onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); t.open(); } }}
+                sx={{
+                  display: 'flex', alignItems: 'center', gap: 1.5, p: 1.5, borderRadius: '14px', cursor: 'pointer', outline: 'none',
+                  border: `1px solid ${colors.borderLight}`, backgroundColor: colors.card, transition: `all ${motion.durationFast}`,
+                  '&:hover, &:focus-visible': { borderColor: colors.primary, backgroundColor: colors.primarySoft, boxShadow: '0 4px 14px rgba(37,99,235,0.10)' },
+                }}
+              >
+                <Box sx={{ width: 40, height: 40, borderRadius: '12px', flexShrink: 0, display: 'grid', placeItems: 'center', backgroundColor: colors.primarySoft, color: colors.primary, '& svg': { fontSize: 20 } }}>
+                  {t.icon}
+                </Box>
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography sx={{ fontSize: '0.875rem', fontWeight: 700, color: colors.textStrong, lineHeight: 1.25 }}>{t.title}</Typography>
+                  <Typography sx={{ fontSize: '0.75rem', color: colors.textMuted, lineHeight: 1.35, mt: 0.25 }}>{t.text}</Typography>
+                </Box>
+              </Box>
+            ))}
           </Box>
         </Box>
       )}

@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress, MenuItem, TextField, Typography,
+  Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, LinearProgress, MenuItem, TextField, Typography,
 } from '@mui/material';
 import { colors } from '@theme/tokens';
 import { useWorkflowStore } from '@store/workflowStore';
+import { ContentCopyRounded } from '@mui/icons-material';
+import { DialogHeader, primaryButtonSx } from './bulkToolsUi';
 
 type Result = Awaited<ReturnType<ReturnType<typeof useWorkflowStore.getState>['importTowerLayout']>>;
 
@@ -73,10 +75,8 @@ export default function ImportTowerDialog({ open, onClose, projectId, towerId }:
   }
 
   return (
-    <Dialog open={open} onClose={close} fullWidth maxWidth="xs" slotProps={{ paper: { sx: { borderRadius: '16px', m: { xs: 2, sm: 4 } } } }}>
-      <DialogTitle sx={{ fontSize: '1rem', fontWeight: 700, color: colors.textStrong }}>
-        Import Plans and Points from Other Towers
-      </DialogTitle>
+    <Dialog open={open} onClose={close} fullWidth maxWidth="xs" slotProps={{ paper: { sx: { borderRadius: '18px', m: { xs: 2, sm: 4 } } } }}>
+      <DialogHeader icon={<ContentCopyRounded />} title="Import from Tower" subtitle="Copy plans and capture points from another tower of this project." />
       <DialogContent sx={{ pt: '8px !important' }}>
         {result ? (
           <Box data-testid="import-tower-result">
@@ -142,7 +142,7 @@ export default function ImportTowerDialog({ open, onClose, projectId, towerId }:
           <Button
             onClick={run} variant="contained" disabled={!sourceId || busy || preview?.willCopy === 0} data-testid="import-tower-run"
             startIcon={busy ? <CircularProgress size={14} color="inherit" /> : undefined}
-            sx={{ borderRadius: '8px', textTransform: 'none', background: colors.primaryGradient, boxShadow: 'none' }}
+            sx={primaryButtonSx}
           >
             {busy ? 'Importing…' : 'Import All'}
           </Button>
