@@ -188,7 +188,7 @@ export const workflowApiService = {
   },
 
   /** Copy every floor plan and labelled capture point of one tower into another tower of the same project. */
-  async importTowerLayout(targetTowerId: string, sourceTowerId: string): Promise<{
+  async importTowerLayout(targetTowerId: string, sourceTowerId: string, floorNumbers?: number[]): Promise<{
     floors: WfFloor[];
     floorPlans: MockFloorPlan[];
     pins: WfCapturePin[];
@@ -196,7 +196,16 @@ export const workflowApiService = {
     skipped: { floor: string; reason: string }[];
     floorsCreated: number;
   }> {
-    return getData(apiClient.post(`/towers/${targetTowerId}/import-from/${sourceTowerId}`, {}, { timeout: 120_000 }));
+    return getData(apiClient.post(`/towers/${targetTowerId}/import-from/${sourceTowerId}`, floorNumbers ? { floorNumbers } : {}, { timeout: 60_000 }));
+  },
+
+  /** Copy one floor's labelled points onto other floors (only those with a plan and no points yet). */
+  async bulkCopyPins(body: { sourceFloorId: string; sourceFloorPlanId?: string; targetFloorIds: string[] }): Promise<{
+    pins: WfCapturePin[];
+    copied: { floorId: string; floor: string; floorPlanId: string; pins: number }[];
+    skipped: { floorId: string; floor: string; reason: string }[];
+  }> {
+    return getData(apiClient.post('/floor-pins/bulk-copy', body, { timeout: 60_000 }));
   },
 
   async createDefect(defect: MockDefect): Promise<MockDefect> {

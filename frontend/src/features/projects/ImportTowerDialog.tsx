@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, TextField, Typography,
+  Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress, MenuItem, TextField, Typography,
 } from '@mui/material';
 import { colors } from '@theme/tokens';
 import { useWorkflowStore } from '@store/workflowStore';
@@ -23,6 +23,7 @@ export default function ImportTowerDialog({ open, onClose, projectId, towerId }:
   const [sourceId, setSourceId] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [result, setResult] = useState<Result | null>(null);
 
   /** Other towers of this project, with what each one could give. */
@@ -120,6 +121,14 @@ export default function ImportTowerDialog({ open, onClose, projectId, towerId }:
                 {preview.willCopy} floor plan{preview.willCopy === 1 ? '' : 's'} will be copied
                 {preview.willSkip > 0 && `; ${preview.willSkip} floor${preview.willSkip === 1 ? '' : 's'} already filled here will be left as they are`}.
               </Typography>
+            )}
+            {busy && (
+              <Box sx={{ mt: 1.5 }}>
+                <LinearProgress variant={progress ? 'determinate' : 'indeterminate'} value={progress ? (progress.done / Math.max(progress.total, 1)) * 100 : 0} sx={{ borderRadius: '99px', height: 6 }} />
+                <Typography data-testid="import-tower-progress" sx={{ fontSize: '0.75rem', color: colors.textMuted, mt: 0.5 }}>
+                  {progress ? `Imported ${progress.done} of ${progress.total} floors. Keep this window open.` : 'Starting…'}
+                </Typography>
+              </Box>
             )}
             {error && <Alert severity="error" sx={{ mt: 1.5 }}>{error}</Alert>}
           </>

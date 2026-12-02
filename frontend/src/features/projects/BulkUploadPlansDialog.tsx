@@ -57,7 +57,18 @@ export default function BulkUploadPlansDialog({ open, onClose, projectId, towerI
     setBusy(true); setError(''); setProgress(0);
     try {
       // One upload; every floor's plan record points at that same stored file.
-      const result = await uploadFloorPlanFiles([file], setProgress, `fp-bulk-${towerId}-${Date.now()}`);
+      // The file goes up once; retry it on a dropped connection so a brief network blip never fails the bulk upload.
+      let result: Awaited<ReturnType<typeof uploadFloorPlanFiles>> | null = null;
+      let lastErr: unknown;
+      for (let attempt = 1; attempt <= 3 && !result; attempt += 1) {
+        try {
+          result = await uploadFloorPlanFiles([file], setProgress, `fp-bulk-${towerId}-${Date.now()}`);
+        } catch (err) {
+          lastErr = err;
+          if (attempt < 3) await new Promise(r => setTimeout(r, 1500 * attempt));
+        }
+      }
+      if (!result) throw lastErr;
       const ext = file.type === 'application/pdf' ? 'pdf' : file.type === 'image/png' ? 'png' : 'jpg';
       for (const { floor } of chosen) {
         uploadFloorPlan({

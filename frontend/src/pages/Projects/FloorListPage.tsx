@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { Box, Typography, Dialog, DialogTitle, DialogContent, DialogActions, Button, Tooltip, IconButton, TextField, Pagination, useMediaQuery, useTheme } from '@mui/material';
-import { ArrowBackRounded, LayersRounded, DeleteRounded, AddRounded, EditRounded, ContentCopyRounded, UploadFileRounded } from '@mui/icons-material';
+import { ArrowBackRounded, LayersRounded, DeleteRounded, AddRounded, EditRounded, ContentCopyRounded, UploadFileRounded, PinDropRounded } from '@mui/icons-material';
 import { colors, motion } from '@theme/tokens';
 import { useWorkflowStore } from '@store/workflowStore';
 import { useAuthStore, isAdmin, isManagerOrAdmin } from '@store/authStore';
 import ImportTowerDialog from '@/features/projects/ImportTowerDialog';
 import BulkUploadPlansDialog from '@/features/projects/BulkUploadPlansDialog';
+import BulkCopyPointsDialog from '@/features/projects/BulkCopyPointsDialog';
 import { getProjectById, getFloorsByTower, enrichFloorStats } from '@store/workflowSelectors';
 
 export default function FloorListPage() {
@@ -43,6 +44,7 @@ export default function FloorListPage() {
   const [floorPage, setFloorPage] = useState(1);
   const [importOpen, setImportOpen] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [pointsOpen, setPointsOpen] = useState(false);
   const canManagePlans = isManagerOrAdmin(user);
   const floorToDelete = towerFloors.find(f => f.id === deleteTarget);
   const floorToEdit   = towerFloors.find(f => f.id === editTarget);
@@ -104,24 +106,6 @@ export default function FloorListPage() {
         }}>
           Floors
         </Typography>
-        {canManagePlans && (
-          <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-            <Button
-              variant="outlined" startIcon={<ContentCopyRounded sx={{ fontSize: 16 }} />} onClick={() => setImportOpen(true)}
-              data-testid="import-from-tower"
-              sx={{ textTransform: 'none', fontWeight: 600, borderRadius: '8px', whiteSpace: 'nowrap' }}
-            >
-              Import from Tower
-            </Button>
-            <Button
-              variant="outlined" startIcon={<UploadFileRounded sx={{ fontSize: 16 }} />} onClick={() => setBulkOpen(true)}
-              data-testid="bulk-upload-plans"
-              sx={{ textTransform: 'none', fontWeight: 600, borderRadius: '8px', whiteSpace: 'nowrap' }}
-            >
-              Bulk Upload Plan
-            </Button>
-          </Box>
-        )}
         {hasAdminRole && (
           <Box
             onClick={() => setAddOpen(true)}
@@ -136,6 +120,47 @@ export default function FloorListPage() {
         <Typography sx={{ fontSize: '0.875rem', fontWeight: 600, color: colors.textStrong }}>{tower.name}</Typography>
         <Typography sx={{ fontSize: '0.75rem', color: colors.textMuted }}>{towerFloors.length} floors · {towerFlats.length} flats · {towerRooms.length} total rooms</Typography>
       </Box>
+
+      {canManagePlans && (
+        <Box
+          data-testid="floor-bulk-tools"
+          sx={{
+            display: 'flex', flexDirection: { xs: 'column', md: 'row' }, alignItems: { xs: 'stretch', md: 'center' },
+            justifyContent: 'space-between', gap: { xs: 1.5, md: 2 }, mb: 2.5, p: { xs: 1.5, sm: 2 },
+            borderRadius: '14px', border: `1px solid ${colors.borderLight}`, backgroundColor: colors.card,
+          }}
+        >
+          <Box sx={{ minWidth: 0 }}>
+            <Typography sx={{ fontSize: '0.875rem', fontWeight: 700, color: colors.textStrong }}>Set up many floors at once</Typography>
+            <Typography sx={{ fontSize: '0.75rem', color: colors.textMuted }}>
+              Reuse plans and capture points instead of repeating them floor by floor. Floors that already have data are never changed.
+            </Typography>
+          </Box>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, auto)' }, gap: 1, flexShrink: 0 }}>
+            <Button
+              variant="outlined" startIcon={<ContentCopyRounded sx={{ fontSize: 16 }} />} onClick={() => setImportOpen(true)}
+              data-testid="import-from-tower"
+              sx={{ textTransform: 'none', fontWeight: 600, borderRadius: '8px', whiteSpace: 'nowrap', justifyContent: 'flex-start' }}
+            >
+              Import from Tower
+            </Button>
+            <Button
+              variant="outlined" startIcon={<UploadFileRounded sx={{ fontSize: 16 }} />} onClick={() => setBulkOpen(true)}
+              data-testid="bulk-upload-plans"
+              sx={{ textTransform: 'none', fontWeight: 600, borderRadius: '8px', whiteSpace: 'nowrap', justifyContent: 'flex-start' }}
+            >
+              Bulk Upload Plan
+            </Button>
+            <Button
+              variant="outlined" startIcon={<PinDropRounded sx={{ fontSize: 16 }} />} onClick={() => setPointsOpen(true)}
+              data-testid="bulk-copy-points"
+              sx={{ textTransform: 'none', fontWeight: 600, borderRadius: '8px', whiteSpace: 'nowrap', justifyContent: 'flex-start' }}
+            >
+              Copy Points to Floors
+            </Button>
+          </Box>
+        </Box>
+      )}
 
       <Box sx={{
         display: 'grid',
@@ -221,6 +246,7 @@ export default function FloorListPage() {
       )}
 
       <ImportTowerDialog open={importOpen} onClose={() => setImportOpen(false)} projectId={project.id} towerId={tower.id} />
+      <BulkCopyPointsDialog open={pointsOpen} onClose={() => setPointsOpen(false)} towerId={tower.id} />
       <BulkUploadPlansDialog open={bulkOpen} onClose={() => setBulkOpen(false)} projectId={project.id} towerId={tower.id} />
 
       {/* Add Floor dialog */}
