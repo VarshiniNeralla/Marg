@@ -6,7 +6,7 @@ from typing import Any, Optional
 
 import httpx
 from bson import ObjectId
-from fastapi import APIRouter, File, Query, Response, UploadFile, status
+from fastapi import APIRouter, Body, File, Query, Response, UploadFile, status
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pymongo import ReturnDocument
 
@@ -2588,6 +2588,7 @@ async def import_tower_layout(
     source_tower_id: str,
     ctx: CallerContext,
     db: DB,
+    payload: Optional[dict[str, Any]] = Body(default=None),
     _plans=Depends(require_permission("floorPlans", "create")),
     _floors=Depends(require_permission("floors", "create")),
 ):
@@ -2619,6 +2620,13 @@ async def import_tower_layout(
             return None
 
     source_floors = await db["floors"].find({"orgId": org_id, "towerId": source_tower_id}).to_list(length=2000)
+    only_numbers: Optional[set[int]] = None
+    raw_numbers = (payload or {}).get("floorNumbers")
+    if isinstance(raw_numbers, list):
+        only_numbers = {int(n) for n in raw_numbers if str(n).lstrip("-").isdigit()}
+    if only_numbers is not None:
+        # The browser sends the tower a few floors at a time so no single request runs long enough to be cut off.
+        source_floors = [f for f in source_floors if _num(f) in only_numbers]
     target_floors = await db["floors"].find({"orgId": org_id, "towerId": target_tower_id}).to_list(length=2000)
     target_by_number = {n: f for f in target_floors if (n := _num(f)) is not None}
     pins_service = PredefinedPinsService(db)
@@ -2736,6 +2744,78 @@ async def import_tower_layout(
             "floorsCreated": floors_created,
         },
         message="Floor plans and capture points imported",
+    )
+
+
+@router.post(
+    "/floor-pins/bulk-copy",
+    summary="Copy the labelled capture points of one floor onto several other floors that have no points yet",
+)
+async def bulk_copy_pins_to_floors(
+    payload: dict[str, Any],
+    ctx: CallerContext,
+    db: DB,
+    _=Depends(require_permission("floorPlans", "edit")),
+):
+    """Additive only: a target floor that already has any capture point, or has no floor plan, is skipped and
+    reported; nothing on it is changed or deleted. A floor that was already filled by an earlier (interrupted)
+    attempt is therefore reported as skipped, which makes the whole call safe to repeat."""
+    org_id = ctx.org_id
+    source_floor_id = str(payload.get("sourceFloorId") or "").strip()
+    source_plan_id = str(payload.get("sourceFloorPlanId") or "").strip() or None
+    target_ids = [str(t).strip() for t in (payload.get("targetFloorIds") or []) if str(t).strip()]
+    if not source_floor_id:
+        raise ValidationException("sourceFloorId is required")
+    if not target_ids:
+        raise ValidationException("Choose at least one floor to copy the points to")
+    if len(target_ids) > 25:
+        raise ValidationException("Copy to at most 25 floors per request")
+
+    pins_service = PredefinedPinsService(db)
+    created_by = getattr(ctx, "user_id", None) or getattr(ctx, "email", None)
+    copied: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    all_pins: list[dict[str, Any]] = []
+
+    for target_id in target_ids:
+        floor = await db["floors"].find_one({"orgId": org_id, "_id": _id_filter(target_id)}) \
+            or await db["floors"].find_one({"orgId": org_id, "id": target_id})
+        label = str((floor or {}).get("label") or target_id)
+        if not floor:
+            skipped.append({"floorId": target_id, "floor": label, "reason": "floor not found"})
+            continue
+        if target_id == source_floor_id:
+            skipped.append({"floorId": target_id, "floor": label, "reason": "it is the source floor"})
+            continue
+        try:
+            plan = await db["floor_plans"].find_one({"orgId": org_id, "floorId": target_id}, sort=[("createdAt", -1)])
+            if not plan:
+                skipped.append({"floorId": target_id, "floor": label, "reason": "no floor plan uploaded"})
+                continue
+            if await db["capture_pins"].find_one({"orgId": org_id, "floorId": target_id}, {"_id": 1}):
+                skipped.append({"floorId": target_id, "floor": label, "reason": "already has capture points"})
+                continue
+            plan_id = str(plan.get("id") or plan.get("_id") or "")
+            res = await pins_service.copy_pins_from_floor(
+                org_id=org_id,
+                target_floor_id=target_id,
+                source_floor_id=source_floor_id,
+                created_by=created_by,
+                target_floor_plan_id=plan_id,
+                source_floor_plan_id=source_plan_id,
+            )
+            pins = res.get("pins") or []
+            all_pins.extend(pins)
+            copied.append({"floorId": target_id, "floor": label, "floorPlanId": plan_id, "pins": len(pins)})
+        except ValueError as exc:
+            skipped.append({"floorId": target_id, "floor": label, "reason": str(exc)})
+        except Exception as exc:  # one floor failing must not stop the rest
+            logger.exception("bulk pin copy failed for floor {}", label)
+            skipped.append({"floorId": target_id, "floor": label, "reason": f"failed: {exc}"})
+
+    return success_response(
+        data={"pins": all_pins, "copied": copied, "skipped": skipped},
+        message="Capture points copied",
     )
 
 

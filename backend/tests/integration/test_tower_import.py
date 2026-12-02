@@ -121,3 +121,54 @@ class TestSharedDrawingFile:
         # Same public_id as the plan that is being purged: still in use by fp-live.
         assert await recycle_bin._asset_still_used(mock_db, ORG_ID, ASSET["public_id"], skip_entry_id="x") is True
         assert await recycle_bin._asset_still_used(mock_db, ORG_ID, "org/unused", skip_entry_id="x") is False
+
+
+class TestImportInBatches:
+    @pytest.mark.asyncio
+    async def test_only_the_requested_floors_are_imported_and_batches_add_up(self, client, mock_db, admin_token):
+        await _seed_source(mock_db)
+        h = auth_headers(admin_token)
+        first = (await client.post(f"{API}/towers/t4/import-from/t1", json={"floorNumbers": [1]}, headers=h)).json()["data"]
+        assert [i["floor"] for i in first["imported"]] == ["Floor 1"]
+        assert await mock_db.floor_plans.count_documents({"towerId": "t4"}) == 1
+        second = (await client.post(f"{API}/towers/t4/import-from/t1", json={"floorNumbers": [1, 2]}, headers=h)).json()["data"]
+        # Floor 1 is already there (a retried batch): left alone, only floor 2 is new.
+        assert [i["floor"] for i in second["imported"]] == ["Floor 2"]
+        assert second["skipped"] == [{"floor": "Floor 1", "reason": "already has a floor plan"}]
+        assert await mock_db.floor_plans.count_documents({"towerId": "t4"}) == 2
+
+
+class TestBulkCopyPoints:
+    async def _setup(self, db):
+        await _tower(db, "t1")
+        for n in (1, 2, 3, 4):
+            await _floor(db, f"t1-f{n}", "t1", n)
+        await _plan(db, "fp-1", "t1", "t1-f1", "Floor 1")
+        await _pin(db, "src-a", "fp-1", "t1-f1", "t1", 1, room="Kitchen")
+        await _pin(db, "src-b", "fp-1", "t1-f1", "t1", 2, room="Living")
+        await _plan(db, "fp-2", "t1", "t1-f2", "Floor 2")
+        await _plan(db, "fp-3", "t1", "t1-f3", "Floor 3")
+        await _pin(db, "own-3", "fp-3", "t1-f3", "t1", 1, flat="Flat 09", room="Study", captures=["cap-1"])
+        # Floor 4 has no plan at all.
+
+    @pytest.mark.asyncio
+    async def test_copies_to_empty_floors_and_leaves_the_rest_untouched(self, client, mock_db, admin_token):
+        await self._setup(mock_db)
+        before = await mock_db.capture_pins.find_one({"id": "own-3"})
+        resp = await client.post(f"{API}/floor-pins/bulk-copy", headers=auth_headers(admin_token), json={
+            "sourceFloorId": "t1-f1", "sourceFloorPlanId": "fp-1", "targetFloorIds": ["t1-f2", "t1-f3", "t1-f4", "t1-f1"],
+        })
+        assert resp.status_code == 200, resp.text
+        data = resp.json()["data"]
+        assert [c["floor"] for c in data["copied"]] == ["Floor 2"] and data["copied"][0]["pins"] == 2
+        reasons = {s["floor"]: s["reason"] for s in data["skipped"]}
+        assert reasons == {"Floor 3": "already has capture points", "Floor 4": "no floor plan uploaded", "Floor 1": "it is the source floor"}
+        assert await mock_db.capture_pins.count_documents({"floorId": "t1-f2"}) == 2
+        assert await mock_db.capture_pins.find_one({"id": "own-3"}) == before
+        assert await mock_db.capture_pins.count_documents({"floorId": "t1-f3"}) == 1
+        assert await mock_db.capture_pins.count_documents({"floorId": "t1-f1"}) == 2
+
+        again = (await client.post(f"{API}/floor-pins/bulk-copy", headers=auth_headers(admin_token), json={
+            "sourceFloorId": "t1-f1", "sourceFloorPlanId": "fp-1", "targetFloorIds": ["t1-f2"],
+        })).json()["data"]
+        assert again["copied"] == [] and await mock_db.capture_pins.count_documents({"floorId": "t1-f2"}) == 2
