@@ -356,3 +356,16 @@ async def test_list_summaries_uses_the_snapshot_scope(db):
     rows = await cps.ConstructionProgressService(db, provider=object()).list_floor_summaries(ORG)
     assert [r["floorId"] for r in rows] == ["f1"]
     assert rows[0]["overallProgressPct"] == 75.0  # flats-only floor: equals the scoped room number
+
+
+@pytest.mark.asyncio
+async def test_list_summaries_finds_captured_floors_beyond_the_first_5000_pins(db):
+    await _seed_project(db)
+    # Thousands of empty layout points (e.g. imported towers) come first in storage order.
+    await db["capture_pins"].insert_many(
+        [{"_id": f"empty{i}", "orgId": ORG, "floorId": "f-other", "captureIds": []} for i in range(5200)]
+    )
+    await db["captures"].insert_one({"_id": "c1", "orgId": ORG, "roomId": "r1"})
+    await db["capture_pins"].insert_one({"_id": "pin1", "orgId": ORG, "floorId": "f1", "roomId": "r1", "captureIds": ["c1"]})
+    rows = await cps.ConstructionProgressService(db, provider=object()).list_floor_summaries(ORG)
+    assert [r["floorId"] for r in rows] == ["f1"]
