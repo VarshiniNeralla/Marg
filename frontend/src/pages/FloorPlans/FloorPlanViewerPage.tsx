@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo } from 'react';
 import { useParams, Link, useSearchParams, useNavigate } from 'react-router-dom';
 import { Box, Typography, Chip, IconButton, Tooltip, useMediaQuery, useTheme, Drawer, Snackbar, Alert, Dialog, DialogTitle, DialogContent, DialogActions, Button, MenuItem, Select, FormControl, InputLabel, TextField } from '@mui/material';
 import {
@@ -467,8 +467,47 @@ export default function FloorPlanViewerPage() {
   const lastPlaceAtRef  = useRef(0);
   const annotateDialogOpenedAtRef = useRef(0);
 
-  useEffect(() => { scaleRef.current  = scale;  }, [scale]);
-  useEffect(() => { offsetRef.current = offset; }, [offset]);
+  /* ── Smooth pan / zoom ─────────────────────────────────────────────────
+     Root cause of the lag: every pointermove called setScale/setOffset, so this whole ~2000-line page (hundreds of
+     MUI `sx` elements) re-rendered on every move event (120+ per second on a tablet) and the new viewBox came from
+     that render. Now the gesture moves the SVG viewBox directly from the refs (no React work per move) and React
+     state is brought up to date at most ~10 times a second and once when the gesture ends. React no longer owns the
+     viewBox attribute, so a late render can never snap the picture back. */
+  const svgRef          = useRef<SVGSVGElement>(null);
+  const busyRef         = useRef(false);                       // a gesture / inertia / wheel zoom is moving the view
+  const commitTimerRef  = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const paintView = useCallback(() => {
+    const svg = svgRef.current;
+    const el = viewerRef.current;
+    if (!svg) return;
+    const w = el?.clientWidth || 0;
+    const h = el?.clientHeight || 0;
+    const s = scaleRef.current || 1;
+    const o = offsetRef.current;
+    svg.setAttribute('viewBox', w > 0 && h > 0 ? `${-o.x / s} ${-o.y / s} ${w / s} ${h / s}` : '0 0 100 100');
+  }, []);
+  const commitView = useCallback(() => {
+    if (commitTimerRef.current) { clearTimeout(commitTimerRef.current); commitTimerRef.current = null; }
+    setScale(scaleRef.current);
+    setOffset({ ...offsetRef.current });
+  }, []);
+  const commitViewSoon = useCallback(() => {
+    if (commitTimerRef.current) return;
+    commitTimerRef.current = setTimeout(commitView, 100);
+  }, [commitView]);
+  /** Move the view now (direct DOM write) and let React catch up shortly after. */
+  const moveView = useCallback((x: number, y: number, s: number) => {
+    scaleRef.current = s;
+    offsetRef.current = { x, y };
+    paintView();
+    commitViewSoon();
+  }, [paintView, commitViewSoon]);
+  useEffect(() => () => { if (commitTimerRef.current) clearTimeout(commitTimerRef.current); }, []);
+  // Outside a gesture the state is the truth (zoom buttons, fit, resize): mirror it into the refs and the viewBox.
+  useLayoutEffect(() => {
+    if (!busyRef.current) { scaleRef.current = scale; offsetRef.current = offset; }
+    paintView();
+  }, [scale, offset, containerSize, renderedImageUrl, pageSize.w, paintView]);
   useEffect(() => { pageSizeRef.current = pageSize; }, [pageSize]);
   useEffect(() => { pinsHitRef.current = pins; }, [pins]);
   useEffect(() => { placeArmedRef.current = placeArmed; }, [placeArmed]);
@@ -757,10 +796,7 @@ export default function FloorPlanViewerPage() {
       const { x, y } = clamp
         ? clampOffset(nx, ny, ns)
         : { x: nx, y: ny };
-      scaleRef.current  = ns;
-      offsetRef.current = { x, y };
-      setScale(ns);
-      setOffset({ x, y });
+      moveView(x, y, ns);
     };
 
     const getPointerMidpoint = (): { x: number; y: number } | null => {
@@ -784,6 +820,8 @@ export default function FloorPlanViewerPage() {
       cancelAnimationFrame(inertiaRafRef.current);
       velocityRef.current = { x: 0, y: 0 };
     };
+    // The view stops moving: release the gesture lock and let React see the final position.
+    const settle = () => { busyRef.current = false; commitView(); };
 
     const startInertia = () => {
       cancelAnimationFrame(inertiaRafRef.current);
@@ -794,6 +832,7 @@ export default function FloorPlanViewerPage() {
         velocityRef.current.y *= FRICTION;
         if (Math.hypot(velocityRef.current.x, velocityRef.current.y) < MIN_SPEED) {
           velocityRef.current = { x: 0, y: 0 };
+          settle();
           return;
         }
         const { x, y } = clampOffset(
@@ -801,8 +840,7 @@ export default function FloorPlanViewerPage() {
           offsetRef.current.y + velocityRef.current.y,
           scaleRef.current,
         );
-        offsetRef.current = { x, y };
-        setOffset({ x, y });
+        moveView(x, y, scaleRef.current);
         inertiaRafRef.current = requestAnimationFrame(tick);
       };
       inertiaRafRef.current = requestAnimationFrame(tick);
@@ -867,6 +905,7 @@ export default function FloorPlanViewerPage() {
 
       e.preventDefault();
       stopInertia();
+      busyRef.current = true;
       activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
       bindWindow();
 
@@ -938,8 +977,7 @@ export default function FloorPlanViewerPage() {
         lastMoveTimeRef.current = now;
 
         const clamped = clampOffset(nx, ny, scaleRef.current);
-        offsetRef.current = clamped;
-        setOffset(clamped);
+        moveView(clamped.x, clamped.y, scaleRef.current);
       }
     };
 
@@ -971,8 +1009,10 @@ export default function FloorPlanViewerPage() {
         // Tap, or a cancelled tap (Android WebView often cancels before pointerup).
         if (!didPan) finishTap(e.clientX, e.clientY);
         movedRef.current = false;
-        if (!cancelled && wasDragging && didPan && !pinchActiveRef.current) {
-          startInertia();
+        if (!cancelled && wasDragging && didPan && !pinchActiveRef.current && Math.hypot(velocityRef.current.x, velocityRef.current.y) >= 0.5) {
+          startInertia();   // keeps the gesture lock until it stops
+        } else {
+          settle();
         }
       }
     };
@@ -996,8 +1036,9 @@ export default function FloorPlanViewerPage() {
       el.removeEventListener('click', swallowGhostClick, true);
       cancelAnimationFrame(inertiaRafRef.current);
       activePointersRef.current.clear();
+      busyRef.current = false;
     };
-  }, [fullscreen, clampOffset]);
+  }, [fullscreen, clampOffset, moveView, commitView]);
 
   /* ── Ctrl+Wheel zoom ────────────────────────────────────────────────── */
   useEffect(() => {
@@ -1016,14 +1057,18 @@ export default function FloorPlanViewerPage() {
       const nx    = mx - ratio * (mx - offsetRef.current.x);
       const ny    = my - ratio * (my - offsetRef.current.y);
       const clamped = clampOffset(nx, ny, next);
-      scaleRef.current  = next;
-      offsetRef.current = clamped;
-      setScale(next);
-      setOffset(clamped);
+      busyRef.current = true;
+      moveView(clamped.x, clamped.y, next);
+      if (wheelIdle) clearTimeout(wheelIdle);
+      wheelIdle = setTimeout(() => { busyRef.current = false; commitView(); }, 140);
     };
+    let wheelIdle: ReturnType<typeof setTimeout> | null = null;
     el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  }, [fullscreen, clampOffset]);
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      if (wheelIdle) clearTimeout(wheelIdle);
+    };
+  }, [fullscreen, clampOffset, moveView, commitView]);
 
   /* ── Escape exits fullscreen ────────────────────────────────────────── */
   useEffect(() => {
@@ -1220,10 +1265,7 @@ export default function FloorPlanViewerPage() {
   // ViewBox defines which portion of "page space" (0,0 → pageW,pageH) is visible.
   // When scale=1 and offset=(0,0), we'd see: x=0, y=0, w=cw, h=ch in page units.
   // Shifting offset moves the window; scaling zooms by shrinking w/h around cursor.
-  const vbX = containerSize.w > 0 ? -offset.x / scale : 0;
-  const vbY = containerSize.h > 0 ? -offset.y / scale : 0;
-  const vbW = containerSize.w > 0 ? containerSize.w / scale : 100;
-  const vbH = containerSize.h > 0 ? containerSize.h / scale : 100;
+  // The viewBox attribute is written directly by paintView() (see "Smooth pan / zoom"), not by React.
 
   /* ── viewer box ─────────────────────────────────────────────────────── */
   const viewerBox = (
@@ -1259,8 +1301,8 @@ export default function FloorPlanViewerPage() {
       {/* ── SVG viewer: single coordinate system for floor plan + all layers ── */}
       {renderedImageUrl && pageSize.w > 0 && (
         <svg
+          ref={svgRef}
           style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', display: 'block', overflow: 'visible', cursor: (captureMode || annotateMode || canAnnotate || canUsePins) ? 'crosshair' : undefined }}
-          viewBox={`${vbX} ${vbY} ${vbW} ${vbH}`}
           preserveAspectRatio="none"
         >
           {/* Layer 0: Floor plan image (PDF.js canvas or PNG/JPG) */}

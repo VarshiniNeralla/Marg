@@ -1523,20 +1523,22 @@ class ConstructionProgressService:
         — RBACService's sentinel for "all projects"); an explicit list is the
         hard boundary for a project-scoped manager/field-engineer, same
         contract as RBACService.get_accessible_project_ids."""
-        floors = await self._db["floors"].find({"orgId": org_id}).to_list(length=1000)
+        # No length cap on floors/towers/projects: this used to stop at 1000 floors, so once an org held more than
+        # that (two big projects plus imported towers) whole projects silently dropped out of the picker.
+        floors = await self._db["floors"].find({"orgId": org_id}).to_list(length=None)
         if not floors:
             return []
 
         tower_ids = {str(f.get("towerId")) for f in floors if f.get("towerId")}
         towers = await self._db["towers"].find(
             {"orgId": org_id, "$or": [{"_id": {"$in": list(tower_ids)}}, {"id": {"$in": list(tower_ids)}}]}
-        ).to_list(length=1000)
+        ).to_list(length=None)
         tower_by_id = {str(t.get("id") or t.get("_id")): t for t in towers}
 
         project_ids = {str(t.get("projectId")) for t in towers if t.get("projectId")}
         projects = await self._db["projects"].find(
             {"orgId": org_id, "$or": [{"_id": {"$in": list(project_ids)}}, {"id": {"$in": list(project_ids)}}]}
-        ).to_list(length=1000)
+        ).to_list(length=None)
         project_by_id = {str(p.get("id") or p.get("_id")): p for p in projects}
 
         # Latest snapshot per floor via a single aggregation instead of N finds.
@@ -1590,7 +1592,13 @@ class ConstructionProgressService:
                 existing_capture_ids.add(str(doc.get("id") or doc.get("_id") or ""))
 
         floors_with_room_captures: set[str] = set()
-        all_room_ids = [rid for rids in room_ids_by_floor.values() for rid in rids]
+        # room id -> floors owning it, so each capture is one dict lookup (was a scan of every floor's room list).
+        # First owner only, exactly as before.
+        floors_by_room: dict[str, str] = {}
+        for _fid, _rids in room_ids_by_floor.items():
+            for _rid in _rids:
+                floors_by_room.setdefault(_rid, _fid)
+        all_room_ids = list(floors_by_room)
         if all_room_ids:
             async for doc in self._db["captures"].find(
                 {
@@ -1603,10 +1611,8 @@ class ConstructionProgressService:
                 {"roomId": 1, "room_id": 1},
             ):
                 rid = str(doc.get("roomId") or doc.get("room_id") or "")
-                for fid, rids in room_ids_by_floor.items():
-                    if rid in rids:
-                        floors_with_room_captures.add(fid)
-                        break
+                if rid in floors_by_room:
+                    floors_with_room_captures.add(floors_by_room[rid])
 
         floors_with_captures = {
             fid for fid, cids in pin_ids_by_floor.items()
