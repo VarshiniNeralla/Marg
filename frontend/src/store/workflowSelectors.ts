@@ -328,6 +328,11 @@ export function computeDashboardStats(data: WorkflowData) {
     roomCount: data.rooms.length,
     mappedRoomCount: mappedRooms,
     captureCount: data.captures.length,
+    // Captures made in the last 7 days (the dashboard card shows this under the total, not review backlog).
+    capturesLast7Days: data.captures.filter(c => {
+      const t = Date.parse(String(c.capturedAt || c.uploadedAt || ''));
+      return Number.isFinite(t) && Date.now() - t <= 7 * 24 * 3600 * 1000;
+    }).length,
     // Store already keeps only live uploaded walkthroughs; keep both KPIs aligned.
     tourCount: data.tours.length,
     publishedTourCount: data.tours.filter(t => t.status === 'published').length,

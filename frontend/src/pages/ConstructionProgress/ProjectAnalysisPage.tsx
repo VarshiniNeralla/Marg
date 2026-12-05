@@ -132,11 +132,19 @@ export default function ProjectAnalysisPage() {
   const running = isRunActive(run?.state) || start.isPending;
   const data = overview.data;
 
-  const rows = useMemo(() => {
-    const all = data?.floors ?? [];
-    return sortFloors(all.filter(r => matchesFilter(r, filter)), sortKey, dir);
-  }, [data, filter, sortKey, dir]);
-  const counts = useMemo(() => filterCounts(data?.floors ?? []), [data]);
+  // Only floors that really have photos, and only towers that own at least one of them. Floors with nothing captured
+  // are noise here; as soon as a floor gets a capture it appears (status is "not analysed" until it is analysed).
+  const capturedFloors = useMemo(() => (data?.floors ?? []).filter(r => r.status !== 'no_photos'), [data]);
+  const capturedTowers = useMemo(() => {
+    const ids = new Set(capturedFloors.map(f => f.towerId));
+    return (data?.towers ?? []).filter(t => ids.has(t.towerId));
+  }, [data, capturedFloors]);
+
+  const rows = useMemo(
+    () => sortFloors(capturedFloors.filter(r => matchesFilter(r, filter)), sortKey, dir),
+    [capturedFloors, filter, sortKey, dir],
+  );
+  const counts = useMemo(() => filterCounts(capturedFloors), [capturedFloors]);
   const paged = useMemo(() => pageSlice(rows, page, FLOORS_PAGE_SIZE), [rows, page]);
 
   // A different filter, sort or project starts again from the first page.
@@ -170,8 +178,8 @@ export default function ProjectAnalysisPage() {
   };
 
   const totals = data?.totals;
-  const headline = useMemo(() => projectHeadline(data?.floors ?? [], data?.towers ?? []), [data]);
-  const towerRows = useMemo(() => towerProgress(data?.floors ?? [], data?.towers ?? []), [data]);
+  const headline = useMemo(() => projectHeadline(capturedFloors, capturedTowers), [capturedFloors, capturedTowers]);
+  const towerRows = useMemo(() => towerProgress(capturedFloors, capturedTowers), [capturedFloors, capturedTowers]);
 
   return (
     <Box sx={{ maxWidth: 1200, mx: 'auto' }}>

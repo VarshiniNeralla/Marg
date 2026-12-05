@@ -144,7 +144,7 @@ export default function AdminDashboard() {
         {[
           { label: 'Projects',        value: fmt(stats.projectCount),                              sub: snapshotLoading ? 'loading…' : `${stats.activeProjectCount} active`,        color: colors.primary, icon: <FolderRounded />,     to: '/projects' },
           { label: 'Members',         value: realUserCount !== null ? String(realUserCount) : '—', sub: 'all roles',                                 color: '#7c3aed',     icon: <PeopleRounded />,      to: '/users' },
-          { label: 'Captures',        value: fmt(stats.captureCount),                              sub: snapshotLoading ? 'loading…' : `${stats.pendingReviews} pending`,           color: '#0891b2',     icon: <CameraAltRounded />,   to: '/captures' },
+          { label: 'Captures',        value: fmt(stats.captureCount),                              sub: snapshotLoading ? 'loading…' : `${fmt(stats.capturesLast7Days)} in the last 7 days`, color: '#0891b2',     icon: <CameraAltRounded />,   to: '/captures' },
           { label: 'Published',       value: fmt(stats.publishedTourCount),                        sub: snapshotLoading ? 'loading…' : 'engineer walkthroughs',                     color: '#059669',     icon: <ViewInArRounded />,    to: '/tours' },
         ].map((s) => (
           <StatCard key={s.label} {...s} />
