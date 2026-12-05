@@ -369,3 +369,26 @@ async def test_list_summaries_finds_captured_floors_beyond_the_first_5000_pins(d
     await db["capture_pins"].insert_one({"_id": "pin1", "orgId": ORG, "floorId": "f1", "roomId": "r1", "captureIds": ["c1"]})
     rows = await cps.ConstructionProgressService(db, provider=object()).list_floor_summaries(ORG)
     assert [r["floorId"] for r in rows] == ["f1"]
+
+
+@pytest.mark.asyncio
+async def test_list_summaries_keeps_a_second_project_when_the_org_has_over_1000_floors(db):
+    """The picker used to read only the first 1000 floors, so a whole project could drop out of the dropdown."""
+    await _seed_project(db)
+    await db["projects"].insert_one({"_id": "p2", "orgId": ORG, "name": "Project Two"})
+    await db["towers"].insert_one({"_id": "t20", "orgId": ORG, "projectId": "p2", "name": "Tower Z"})
+    # 1100 floors stored BEFORE the second project's floor.
+    await db["floors"].insert_many(
+        [{"_id": f"bulk{i}", "orgId": ORG, "towerId": "t2", "label": f"Floor {i}"} for i in range(1100)]
+    )
+    await db["floors"].insert_one({"_id": "late", "orgId": ORG, "towerId": "t20", "label": "Floor 1"})
+    await db["captures"].insert_many([
+        {"_id": "c1", "orgId": ORG, "roomId": "r1"},
+        {"_id": "c2", "orgId": ORG, "roomId": "r2"},
+    ])
+    await db["capture_pins"].insert_many([
+        {"_id": "pin1", "orgId": ORG, "floorId": "f1", "roomId": "r1", "captureIds": ["c1"]},
+        {"_id": "pin2", "orgId": ORG, "floorId": "late", "roomId": "r2", "captureIds": ["c2"]},
+    ])
+    rows = await cps.ConstructionProgressService(db, provider=object()).list_floor_summaries(ORG)
+    assert {r["projectName"] for r in rows} == {"Project One", "Project Two"}

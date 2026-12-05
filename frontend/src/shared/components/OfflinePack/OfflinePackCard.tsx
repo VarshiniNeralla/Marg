@@ -19,13 +19,15 @@ interface Props {
   projectId?: string;
   /** Shown in the heading so it is clear which project the download covers. */
   projectName?: string;
+  /** In a plain browser (no Android app) show a short "this needs the app" card instead of nothing. */
+  webNotice?: boolean;
 }
 
 /**
  * "Offline site pack": save floor plans on the phone before leaving coverage, so every floor opens with no network.
  * Shown only in the Android app. Each tower says "Available offline" or "Needs download".
  */
-export default function OfflinePackCard({ projectId, projectName }: Props) {
+export default function OfflinePackCard({ projectId, projectName, webNotice }: Props) {
   const towers = useWorkflowStore(s => s.towers);
   const floors = useWorkflowStore(s => s.floors);
   const floorPlans = useWorkflowStore(s => s.floorPlans);
@@ -117,7 +119,30 @@ export default function OfflinePackCard({ projectId, projectName }: Props) {
     }
   }, [planOfFloor, scopedFloors, floors, floorPlans, capturePins]);
 
-  if (!offlinePackSupported()) return null;
+  if (!offlinePackSupported()) {
+    // A browser cannot keep plan files for offline use, so the button used to just not exist there, and field
+    // engineers who open the site in a browser had no clue it was missing. Say where to get it instead.
+    if (!webNotice) return null;
+    return (
+      <Box data-testid="offline-app-only" sx={{ mb: 3, p: 2, borderRadius: '16px', border: `1.5px dashed ${colors.border}`, backgroundColor: colors.card, display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+        <Box sx={{ width: 36, height: 36, borderRadius: '10px', backgroundColor: colors.primarySoft, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+          <CloudDownloadRounded sx={{ color: colors.primary, fontSize: 20 }} />
+        </Box>
+        <Box sx={{ flex: 1, minWidth: 200 }}>
+          <Typography sx={{ fontSize: '0.9375rem', fontWeight: 700, color: colors.textStrong }}>Download for Offline needs the SiteVision app</Typography>
+          <Typography sx={{ fontSize: '0.8125rem', color: colors.textMuted }}>
+            A web browser cannot save floor plans for use without internet. Open Floor Plans in the SiteVision Android app on your phone or tablet to save them for the site.
+          </Typography>
+        </Box>
+        <Box
+          role="button" aria-disabled="true" aria-label="Download for Offline" data-testid="download-for-offline-unavailable"
+          sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, px: 2, py: 1, minHeight: 44, borderRadius: '12px', fontSize: '0.8125rem', fontWeight: 600, color: colors.textMuted, border: `1.5px solid ${colors.border}`, opacity: 0.6, cursor: 'not-allowed', userSelect: 'none' }}
+        >
+          <CloudDownloadRounded sx={{ fontSize: 18 }} /> App only
+        </Box>
+      </Box>
+    );
+  }
 
   if (summaries.length === 0) {
     if (!projectId) return null;

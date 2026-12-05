@@ -270,7 +270,7 @@ export default function FloorPlansPage() {
       </Box>
 
       {/* Offline site pack: save plans on the phone before leaving coverage (Android app only) */}
-      <OfflinePackCard projectId={projectId || undefined} projectName={project?.name} />
+      <OfflinePackCard projectId={projectId || undefined} projectName={project?.name} webNotice={isEngineer} />
 
       {/* ── Toolbar: project + tower selects (native MUI Select — stable open/close) ── */}
       <Box sx={{ ...toolbarLayout.row, mb: 3 }}>

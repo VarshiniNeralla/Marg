@@ -11,7 +11,8 @@ import { useAuthStore } from '@store/authStore';
 import { useWorkflowStore, formatPublishFloorPlanTourMessage } from '@store/workflowStore';
 import { getFloorsByTower, resolveFloorPlanForFloor, getCapturePinsForFloor } from '@store/workflowSelectors';
 import { resolveCaptureThumbnailUrl, captureAwaitingPanorama } from '@/utils/captureMedia';
-import type { MockCapture } from '@/data/mockData';
+import { findOwnFloorPlanTour } from '@/utils/captureOwnership';
+import type { MockCapture, TourStep } from '@/data/mockData';
 
 const P = {
   border: '#e4e7ec', muted: '#6b7280', subtle: '#9ca3af', strong: '#111827',
@@ -139,6 +140,15 @@ export default function PublishToursPage() {
       .filter((c): c is MockCapture & Record<string, unknown> => !!c);
     return caps.length > 0 && caps.every(c => captureAwaitingPanorama(c));
   }).length;
+  // The walkthrough this person already published for this floor plan (publishing always reuses it, never duplicates).
+  const publishedTour = floorPlan ? findOwnFloorPlanTour(tours, floorPlan.id, user) : undefined;
+  const isPublished = !!publishedTour && publishedTour.status === 'published';
+  const publishedPinIds = useMemo(
+    () => new Set(((publishedTour as unknown as { steps?: TourStep[] } | undefined)?.steps ?? []).map(s => s.pinId)),
+    [publishedTour],
+  );
+  // Ready pins with no stop in the published tour yet (photos added after publishing).
+  const newPins = isPublished ? pinsWithCapture.filter(p => !publishedPinIds.has(p.id)) : [];
   const readyIds = useMemo(() => pinsWithCapture.map(p => p.id), [pinsWithCapture]);
   const readyKey = readyIds.join('|');
   const floorPlanId = floorPlan?.id ?? '';
@@ -199,6 +209,14 @@ export default function PublishToursPage() {
     } else {
       setToast(formatPublishFloorPlanTourMessage(result));
     }
+  }
+
+  function handleAddNew() {
+    if (!isPublished || newPins.length === 0 || publishing || !floorPlan) return;
+    setPublishing(true);
+    const result = publishFloorPlanTour(floorPlan.id, newPins.map(p => p.id), { addOnly: true });
+    setPublishing(false);
+    setToast(formatPublishFloorPlanTourMessage(result));
   }
 
   function pinThumbUrl(pin: { captureIds: string[] }): string | null {
@@ -336,6 +354,51 @@ export default function PublishToursPage() {
               </Typography>
             </Box>
           )}
+          {/* Publish status: is this floor's tour already live, and is anything new waiting? */}
+          {isPublished && (
+            <Box data-testid="publish-status" sx={{
+              mb: 1.5, p: { xs: 1.5, sm: 2 }, borderRadius: '14px',
+              border: `1.5px solid ${newPins.length ? '#f59e0b' : '#16a34a'}`,
+              backgroundColor: newPins.length ? 'rgba(245,158,11,0.07)' : 'rgba(22,163,74,0.06)',
+            }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                <CheckCircleRounded sx={{ fontSize: 20, color: '#16a34a' }} />
+                <Typography data-testid="already-published" sx={{ fontSize: '0.9375rem', fontWeight: 800, color: P.strong }}>
+                  Already Published
+                </Typography>
+                <Typography sx={{ fontSize: '0.8125rem', color: P.muted, flex: 1, minWidth: 140 }}>
+                  {publishedPinIds.size} stop{publishedPinIds.size === 1 ? '' : 's'} live
+                </Typography>
+                <Box component={Link} to={`/tours/${publishedTour!.id}`} sx={{ fontSize: '0.8125rem', fontWeight: 700, color: P.blue, textDecoration: 'none' }}>
+                  View tour
+                </Box>
+              </Box>
+              {newPins.length > 0 ? (
+                <Box sx={{ mt: 1.25 }}>
+                  <Typography data-testid="new-photos-note" sx={{ fontSize: '0.8125rem', color: P.strong, mb: 1 }}>
+                    {newPins.length} new photo{newPins.length === 1 ? '' : 's'} added since you published. Add {newPins.length === 1 ? 'it' : 'them'} to the
+                    live tour. Stops that are already published stay exactly as they are.
+                  </Typography>
+                  <Box
+                    role="button" data-testid="add-new-stops" onClick={handleAddNew}
+                    sx={{
+                      display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1, py: 1.125, borderRadius: '10px',
+                      color: '#fff', fontWeight: 700, fontSize: '0.875rem', cursor: publishing ? 'default' : 'pointer', userSelect: 'none',
+                      background: 'linear-gradient(135deg, #16a34a 0%, #15803d 100%)', opacity: publishing ? 0.6 : 1,
+                    }}
+                  >
+                    <PublishRounded sx={{ fontSize: 17 }} />
+                    {publishing ? 'Adding…' : `Add ${newPins.length} new stop${newPins.length === 1 ? '' : 's'} to published tour`}
+                  </Box>
+                </Box>
+              ) : (
+                <Typography sx={{ mt: 0.5, fontSize: '0.75rem', color: P.muted }}>
+                  Up to date. When new photos are uploaded you can add them here without republishing everything.
+                </Typography>
+              )}
+            </Box>
+          )}
+
           {/* Walkthrough order */}
           <Box sx={{ borderRadius: '14px', border: `1.5px solid ${P.border}`, backgroundColor: P.white, overflow: 'hidden', mb: 2 }}>
             {/* Header row with Select all */}
@@ -447,6 +510,17 @@ export default function PublishToursPage() {
                       </Typography>
                     </Box>
 
+                    {isPublished && ready && (
+                      <Box data-testid={publishedPinIds.has(pin.id) ? 'pin-published' : 'pin-new'} sx={{
+                        px: 0.875, py: 0.125, borderRadius: '5px', flexShrink: 0, fontSize: '0.625rem', fontWeight: 800,
+                        ...(publishedPinIds.has(pin.id)
+                          ? { color: '#15803d', backgroundColor: 'rgba(22,163,74,0.12)' }
+                          : { color: '#b45309', backgroundColor: 'rgba(245,158,11,0.16)' }),
+                      }}>
+                        {publishedPinIds.has(pin.id) ? 'Published' : 'New'}
+                      </Box>
+                    )}
+
                     {ready
                       ? <CheckCircleRounded sx={{ fontSize: { xs: 16, sm: 18 }, color: '#16a34a', flexShrink: 0 }} />
                       : <RadioButtonUncheckedRounded sx={{ fontSize: { xs: 16, sm: 18 }, color: P.subtle, flexShrink: 0 }} />}
@@ -520,7 +594,7 @@ export default function PublishToursPage() {
             {publishing
               ? 'Publishing…'
               : selectedCount > 0
-                ? `Generate & Publish Tour (${selectedCount} pin${selectedCount !== 1 ? 's' : ''})`
+                ? `${isPublished ? 'Republish whole tour' : 'Generate & Publish Tour'} (${selectedCount} pin${selectedCount !== 1 ? 's' : ''})`
                 : 'Select pins to publish'}
           </Box>
           {selectedCount === 0 && (

@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback, useEffect } from 'react';
+import React, { useState, useRef, useCallback, useEffect, useLayoutEffect } from 'react';
 import { Box, Typography, Snackbar, Alert, Dialog } from '@mui/material';
 import {
   DeleteOutlineRounded, ImageRounded,
@@ -727,13 +727,10 @@ function FloorPlanWithPin({
   /** The floor has a predefined layout: only the marked points can be captured, empty space is inert. */
   pointsOnly?: boolean;
 }) {
-  const [scale, setScale]       = useState(1);
-  const [offset, setOffset]     = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
-  // Animate ONLY discrete jumps (zoom buttons, double-tap, fit-to-screen). While a finger/mouse/wheel is
-  // driving the view the transform must follow it 1:1; a transition there is what made panning feel jagged.
-  const [smooth, setSmooth] = useState(false);
+  // Animate ONLY discrete jumps (zoom buttons, double-tap, fit-to-screen); see applyView/paintMover below. While a
+  // finger/mouse/wheel is driving the view the transform must follow it 1:1; a transition there made panning jagged.
   // Capture-point size the field engineer picked (separate from zooming the plan). Remembered on this device.
   const [pointScale, setPointScale] = useState<number>(() => loadPointScale());
   const changePointScale = (dir: 1 | -1) => {
@@ -835,12 +832,23 @@ function FloorPlanWithPin({
   }, []);
 
   /** Single place that changes the view: keeps viewRef (read by handlers) and the render state in step. */
+  // The view is written straight to the DOM (transform + --inv-scale on the mover element) and NOT through React
+  // state. It used to call setScale/setOffset on every touchmove, which re-rendered this whole panel (every pin
+  // marker, the toolbars) 60-120 times a second and was the real cause of the laggy pan and pinch.
+  const moverRef = useRef<HTMLDivElement>(null);
+  const paintMover = useCallback((animate: boolean) => {
+    const el = moverRef.current;
+    if (!el) return;
+    const { scale: s, x, y } = viewRef.current;
+    el.style.transition = animate ? 'transform 0.16s ease-out' : 'none';
+    el.style.transform = `translate(${x}px,${y}px) scale(${s})`;
+    el.style.setProperty('--inv-scale', String(1 / s));
+  }, []);
+  useLayoutEffect(() => { paintMover(false); }, [paintMover]);
   const applyView = useCallback((s: number, x: number, y: number, animate = false) => {
     viewRef.current = { scale: s, x, y };
-    setSmooth(animate);
-    setScale(s);
-    setOffset({ x, y });
-  }, []);
+    paintMover(animate);
+  }, [paintMover]);
 
   const zoom = useCallback((dir: 1 | -1) => {
     const v = viewRef.current;
@@ -892,7 +900,7 @@ function FloorPlanWithPin({
     if ((e.target as Element).closest?.('[data-pin-id]')) return;
     setIsDragging(true);
     mouseMovedRef.current = false;
-    setSmooth(false);
+    paintMover(false);
     dragStart.current = { x: e.clientX, y: e.clientY, ox: viewRef.current.x, oy: viewRef.current.y };
     armLongPress(e.clientX, e.clientY);
   }
@@ -940,7 +948,7 @@ function FloorPlanWithPin({
     if ((e.target as Element).closest?.('[data-pin-id]')) return;
     touchMovedRef.current = false;
     touchesRef.current = Array.from(e.touches) as unknown as React.Touch[];
-    setSmooth(false);
+    paintMover(false); // stop any running zoom animation so the finger drives the view 1:1
     const v = viewRef.current;
 
     if (e.touches.length === 2) {
@@ -1212,13 +1220,12 @@ function FloorPlanWithPin({
         {/* The moving transform goes in an inline style, not sx: sx would mint a new CSS class for every
             distinct offset/scale value during a drag or pinch, which is slow and was part of the jank. */}
         <Box
+          ref={moverRef}
           style={{
+            // transform and --inv-scale (markers read it to stay a constant on-screen size whatever the zoom) are
+            // written directly by paintMover(), so React never re-renders on a gesture and never resets them.
             // (no will-change / translate3d on purpose: they make browsers keep the plan rasterised at its
             // starting size, so a zoomed-in plan would look blurry.)
-            transform: `translate(${offset.x}px,${offset.y}px) scale(${scale})`,
-            transition: smooth ? 'transform 0.16s ease-out' : 'none',
-            // Markers read this to stay a constant on-screen size whatever the zoom.
-            ['--inv-scale' as string]: String(1 / scale),
             // The capture-point size the field engineer chose; markers multiply it into their drawn size.
             ['--pin-scale' as string]: String(pointScale),
           }}

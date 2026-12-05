@@ -319,10 +319,17 @@ export interface PublishFloorPlanTourResult {
     stitching: number;
     noPanorama: number;
   };
+  /** Set only by an "add new stops" publish: how many stops were attached to the existing tour. */
+  addedStops?: number;
 }
 
 /** User-facing summary for publish toasts. */
 export function formatPublishFloorPlanTourMessage(result: PublishFloorPlanTourResult): string {
+  if (result.tourIds.length && result.addedStops != null) {
+    return result.addedStops === 0
+      ? 'Nothing new to add: every selected stop is already in the published tour'
+      : `Added ${result.addedStops} new stop${result.addedStops === 1 ? '' : 's'} to the published tour (${result.publishedStops} total)`;
+  }
   if (result.tourIds.length) {
     const skipTotal = result.skipped.noCapture + result.skipped.stitching + result.skipped.noPanorama;
     let msg = `Published walkthrough · ${result.publishedStops} stop${result.publishedStops !== 1 ? 's' : ''}`;
@@ -464,7 +471,7 @@ interface WorkflowState {
   deleteCapturePin: (id: string) => void;
   /** Drop empty free-place pins on a floor (accidental plan taps), keep labeled layout. */
   pruneEmptyFreeplacePinsOnFloor: (floorId: string) => number;
-  publishFloorPlanTour: (floorPlanId: string, pinIds?: string[], opts?: { silent?: boolean }) => PublishFloorPlanTourResult;
+  publishFloorPlanTour: (floorPlanId: string, pinIds?: string[], opts?: { silent?: boolean; addOnly?: boolean }) => PublishFloorPlanTourResult;
 
   // ── Captures ──
   uploadCapture: (roomId: string, fileCount: number, mediaAssets?: UploadedFileResponse[], capturedAtMs?: number) => string;
@@ -2661,13 +2668,27 @@ export const useWorkflowStore = create<WorkflowState>()(
     const floor = get().floors.find(f => f.id === metaPin.floorId);
     const tower = get().towers.find(t => t.id === metaPin.towerId);
     const project = get().projects.find(p => p.id === metaPin.projectId);
-    const first = steps[0];
-    const panoramaUrls = steps.map(s => s.panoramaUrl).filter((u): u is string => !!u);
-
     // One stable tour per engineer per floor plan — reuse their existing record.
     const actor = useAuthStore.getState().user;
     const existing = findOwnFloorPlanTour(get().tours, floorPlanId, actor);
     const id = existing?.id ?? get().nextId('tour');
+
+    // "Add new stops" mode: keep every stop that is already published exactly as it is and attach only the pins
+    // that have no stop yet. No duplicates (matched by pin), nothing previously published is replaced or dropped.
+    let addedStops: number | undefined;
+    if (opts?.addOnly && existing) {
+      const kept = ((existing as unknown as { steps?: TourStep[] }).steps ?? []).slice();
+      const have = new Set(kept.map(s => s.pinId));
+      const fresh = steps.filter(s => !have.has(s.pinId));
+      addedStops = fresh.length;
+      if (!fresh.length) {
+        return { tourIds: [id], publishedStops: kept.length, totalPins: pins.length, skipped, addedStops: 0 };
+      }
+      steps.length = 0;
+      steps.push(...[...kept, ...fresh].sort((a, b) => a.sequenceNumber - b.sequenceNumber));
+    }
+    const first = steps[0];
+    const panoramaUrls = steps.map(s => s.panoramaUrl).filter((u): u is string => !!u);
     const uploaderName = currentUploaderName();
     const uploaderUserId = currentUploaderUserId();
 
@@ -2704,13 +2725,17 @@ export const useWorkflowStore = create<WorkflowState>()(
     mirrorApi('createTour', [tour]);
     if (!opts?.silent) {
       pushNotif(set, 'tour_published', 'Walkthrough published', `${tour.roomName} · ${steps.length} stops is live`, `/tours/${id}`);
-      pushAudit(set, 'tour_published', 'tour', id, tour.roomName, tour.projectId, `Published walkthrough (${steps.length} pins) for ${tour.floorLabel}`);
+      pushAudit(set, 'tour_published', 'tour', id, tour.roomName, tour.projectId,
+        addedStops != null
+          ? `Added ${addedStops} new stop${addedStops === 1 ? '' : 's'} to the published walkthrough (${steps.length} total) for ${tour.floorLabel}`
+          : `Published walkthrough (${steps.length} pins) for ${tour.floorLabel}`);
     }
     return {
       tourIds: [id],
       publishedStops: steps.length,
       totalPins: pins.length,
       skipped,
+      ...(addedStops != null ? { addedStops } : {}),
     };
   },
   deleteCapturePin(id) {
