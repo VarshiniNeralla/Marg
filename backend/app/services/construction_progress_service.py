@@ -1552,9 +1552,13 @@ class ConstructionProgressService:
         # A floor counts as having captures if any pin on it links a real capture
         # via captureIds OR owns a capture through its backing roomId (orphans
         # healed at analyze time still need to make the floor listable).
+        # Read EVERY pin (only the three fields used). This used to stop at the first 5000 pins: a tower of 46
+        # floors with ~110 points each is already ~5000, so once towers were imported the floors that really had
+        # captures fell outside the window and this list came back empty.
         pins = await self._db["capture_pins"].find(
-            {"orgId": org_id}
-        ).to_list(length=5000)
+            {"orgId": org_id},
+            {"floorId": 1, "roomId": 1, "room_id": 1, "captureIds": 1, "capture_ids": 1},
+        ).to_list(length=None)
         candidate_capture_ids: set[str] = set()
         room_ids_by_floor: dict[str, list[str]] = {}
         pin_ids_by_floor: dict[str, list[str]] = {}
