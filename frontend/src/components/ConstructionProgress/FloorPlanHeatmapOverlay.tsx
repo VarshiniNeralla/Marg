@@ -172,6 +172,11 @@ export default function FloorPlanHeatmapOverlay({
             sequenceNumber: uploadSeq.get(p.id) ?? p.sequenceNumber,
             x: p.x,
             y: p.y,
+            // The pin already carries its room name (predefined / copied / inherited). Without
+            // these the popup could only ask the room polygons, and said "Room not identified"
+            // whenever the analysis had no rooms yet.
+            roomName: p.roomName || p.label,
+            flatName: p.flatName,
           }));
         })();
 
@@ -180,7 +185,9 @@ export default function FloorPlanHeatmapOverlay({
   function openPinRoom(pin: (typeof pins)[number]) {
     // Prefer the pin's attributed room from the analysis snapshot - never
     // resolve via overlapping polygons (that was the wrong-room click bug).
-    let label = pin.roomName && pin.flatName ? `${pin.flatName} - ${pin.roomName}` : null;
+    let label = pin.roomName
+      ? (pin.flatName ? `${pin.flatName} - ${pin.roomName}` : pin.roomName)
+      : null;
     if (!label) {
       const match = visibleRooms.find(r => pointInPolygon(pin.x, pin.y, r.polygon));
       if (match) label = `${match.flatName} - ${match.roomName}`;

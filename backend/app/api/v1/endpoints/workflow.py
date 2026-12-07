@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import tempfile
 import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -11,6 +12,7 @@ from bson import ObjectId
 from fastapi import APIRouter, Body, File, Query, Response, UploadFile, status
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
 
 from fastapi import Depends
 
@@ -1130,6 +1132,7 @@ async def _upsert_preserving(
     ctx: CallerContext,
     *,
     insert_only_fields: set[str],
+    match_extra: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """
     Like _upsert, but fields in `insert_only_fields` are written ONLY when the
@@ -1153,7 +1156,11 @@ async def _upsert_preserving(
     if insert_fields:
         update["$setOnInsert"] = insert_fields
 
-    await db[collection].update_one({"_id": doc_id, "orgId": ctx.org_id}, update, upsert=True)
+    # `match_extra` makes the write conditional ATOMICALLY: if a document with this _id exists but does not match
+    # it, the upsert tries to insert a duplicate _id and raises DuplicateKeyError instead of overwriting it.
+    await db[collection].update_one(
+        {"_id": doc_id, "orgId": ctx.org_id, **(match_extra or {})}, update, upsert=True,
+    )
     stored = await db[collection].find_one({"_id": doc_id, "orgId": ctx.org_id})
     return _serialise(stored or doc)
 
@@ -1547,6 +1554,93 @@ async def list_captures(ctx: CallerContext, db: DB, project_id: Optional[str] = 
     return success_response(data=await _list(db, "captures", ctx, skip, limit, filters or None))
 
 
+async def _keep_capture_id_unique_per_room(
+    db: AsyncIOMotorDatabase,
+    ctx: CallerContext,
+    payload: dict[str, Any],
+) -> None:
+    """If this capture's id is already used by a capture of a DIFFERENT room, store this one under a fresh id.
+
+    Captures are stored by the id the client chose, and older app builds derive it from a per-device counter, so two
+    devices can send the same id for two different photos. The write replaced the first photo's room/floor labels (and
+    its media when the second had real media), which left a point showing another floor's picture. Nothing is rejected
+    or overwritten here: the existing capture is untouched and this one is saved in full under a new id, then linked
+    to its own point by room. A replay of the SAME capture (same room) keeps its id, so retries stay idempotent.
+    """
+    cap_id = str(payload.get("id") or payload.get("_id") or "")
+    room_id = str(payload.get("roomId") or payload.get("room_id") or "")
+    if not cap_id or not room_id:
+        return
+    existing = await db["captures"].find_one(
+        {"_id": cap_id, "orgId": ctx.org_id}, {"roomId": 1, "room_id": 1, "stitchJobId": 1, "public_id": 1}
+    )
+    if not existing:
+        return
+    existing_room = str(existing.get("roomId") or existing.get("room_id") or "")
+    existing_job = str(existing.get("stitchJobId") or "")
+    incoming_job = str(payload.get("stitchJobId") or "")
+    existing_file = str(existing.get("public_id") or "")
+    incoming_file = str(payload.get("public_id") or "")
+    same_room = bool(existing_room) and existing_room == room_id
+    # A different stitch job or a different stored file under the same id is a different photo, not a retry.
+    other_photo = bool(
+        (existing_job and incoming_job and existing_job != incoming_job)
+        or (existing_file and incoming_file and existing_file != incoming_file)
+    )
+    if same_room and not other_photo:
+        return          # a replay of the same capture
+    if not existing_room and not other_photo:
+        return
+    await _remap_capture_id(db, ctx, payload, existing_room)
+
+
+def _capture_write_guard(payload: dict[str, Any]) -> dict[str, Any]:
+    """Extra match conditions that make the capture write refuse to replace a DIFFERENT capture (see _upsert_preserving)."""
+    room_id = str(payload.get("roomId") or payload.get("room_id") or "")
+    guard: dict[str, Any] = {}
+    if room_id:
+        guard["roomId"] = room_id
+    same_photo: list[dict[str, Any]] = []
+    job = str(payload.get("stitchJobId") or "")
+    if job:
+        same_photo.append({"$or": [{"stitchJobId": job}, {"stitchJobId": None}]})
+    file_id = str(payload.get("public_id") or "")
+    if file_id:
+        same_photo.append({"$or": [{"public_id": file_id}, {"public_id": None}]})
+    if same_photo:
+        guard["$and"] = same_photo
+    return guard
+
+
+async def _remap_capture_id(
+    db: AsyncIOMotorDatabase,
+    ctx: CallerContext,
+    payload: dict[str, Any],
+    other_room: str,
+) -> None:
+    old_id = str(payload.get("id") or payload.get("_id") or "")
+    room_id = str(payload.get("roomId") or payload.get("room_id") or "")
+    if not other_room and old_id:
+        current = await db["captures"].find_one({"_id": old_id, "orgId": ctx.org_id}, {"roomId": 1, "room_id": 1})
+        other_room = str((current or {}).get("roomId") or (current or {}).get("room_id") or "")
+    new_id = f"c-{uuid.uuid4().hex[:12]}-{int(time.time())}"
+    logger.warning(
+        "[workflow] capture id {} already belongs to another capture (room {}); saving the incoming capture "
+        "for room {} as {}",
+        old_id, other_room, room_id, new_id,
+    )
+    payload["id"] = new_id
+    payload.pop("_id", None)
+    # The owning point may already list the colliding id (its client linked it before the photo existed).
+    # Drop only that wrong link; the other capture itself is left exactly as it is. If the other capture belongs to
+    # THIS room too (two photos for one point), the link is that photo's own and must stay.
+    if room_id and other_room and other_room != room_id:
+        await db["capture_pins"].update_many(
+            {"orgId": ctx.org_id, "roomId": room_id, "captureIds": old_id},
+            {"$pull": {"captureIds": old_id}, "$set": {"updatedAt": _now()}},
+        )
+
+
 @router.post("/captures", status_code=status.HTTP_201_CREATED, summary="Create capture")
 async def create_capture(payload: dict[str, Any], ctx: CallerContext, db: DB, _=Depends(require_permission("captures", "create"))):
     assets = payload.get("mediaAssets") or payload.get("media_assets") or []
@@ -1585,6 +1679,8 @@ async def create_capture(payload: dict[str, Any], ctx: CallerContext, db: DB, _=
     # labels like "· · Floor 2".
     await _enrich_capture_location_fields(db, ctx, payload)
     await _assert_capture_refs_belong_to_org(db, ctx, payload)
+    # Never let one room's photo replace another room's (client counter ids can collide across devices).
+    await _keep_capture_id_unique_per_room(db, ctx, payload)
 
     # Attribution is server-owned: clients historically sent uploadedBy="You".
     display_name = await _resolve_user_display_name(db, ctx.user_id)
@@ -1606,13 +1702,27 @@ async def create_capture(payload: dict[str, Any], ctx: CallerContext, db: DB, _=
     if _asset_has_real_media(first_asset if isinstance(first_asset, dict) else None):
         media_insert_only = set()
 
-    stored = await _upsert_preserving(
-        db,
-        "captures",
-        payload,
-        ctx,
-        insert_only_fields=media_insert_only,
-    )
+    try:
+        stored = await _upsert_preserving(
+            db,
+            "captures",
+            payload,
+            ctx,
+            insert_only_fields=media_insert_only,
+            match_extra=_capture_write_guard(payload),
+        )
+    except DuplicateKeyError:
+        # Another device wrote a different capture under this id between the check above and this write.
+        # Keep that one untouched and save this capture under a fresh id.
+        await _remap_capture_id(db, ctx, payload, "")
+        stored = await _upsert_preserving(
+            db,
+            "captures",
+            payload,
+            ctx,
+            insert_only_fields=media_insert_only,
+            match_extra=_capture_write_guard(payload),
+        )
     # Pin.captureIds used to be updated in a SEPARATE client write that often
     # lagged or never landed (writeQueue / hydrate race). Analysis only follows
     # pin.captureIds, so the photo stayed in the gallery as an orphan while
@@ -2342,6 +2452,29 @@ async def update_capture_pin(pin_id: str, payload: dict[str, Any], ctx: CallerCo
             if isinstance(cid, str) and cid
         ]
         incoming = [cid for cid in (incoming_ids or []) if isinstance(cid, str) and cid]
+        # Never newly link a photo that is already stored for a DIFFERENT room (a colliding client id): it would
+        # show another point's/floor's picture here. Only NEW links are screened; ids already on the pin, and ids
+        # not stored yet (the pin update can arrive before the capture), are left as they are.
+        pin_room = str(pin.get("roomId") or pin.get("room_id") or "")
+        if pin_room:
+            already_on_pin = set(existing)
+            screened: list[str] = []
+            for cid in incoming:
+                if cid in already_on_pin:
+                    screened.append(cid)
+                    continue
+                cap = await db["captures"].find_one(
+                    {"_id": _id_filter(cid), "orgId": ctx.org_id}, {"roomId": 1, "room_id": 1}
+                )
+                cap_room = str((cap or {}).get("roomId") or (cap or {}).get("room_id") or "")
+                if cap and cap_room and cap_room != pin_room:
+                    logger.warning(
+                        "[workflow] not linking capture {} (room {}) onto pin {} (room {})",
+                        cid, cap_room, pin_id, pin_room,
+                    )
+                    continue
+                screened.append(cid)
+            incoming = screened
         live: set[str] = set()
         for cid in set(existing) | set(incoming):
             found = await db["captures"].find_one({"_id": _id_filter(cid), "orgId": ctx.org_id})

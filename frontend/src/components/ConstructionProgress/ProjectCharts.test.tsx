@@ -44,6 +44,16 @@ describe('ProjectCharts', () => {
     expect(renderToString(<FloorProgressChart floors={[]} />)).toContain('No analysed floors yet');
   });
 
+  it('floor progress chart with only a couple of floors is not blown up to the card width', () => {
+    const floor = (id: string, name: string, p: number) =>
+      ({ floorId: id, floorName: name, towerId: 't', towerName: 'T1', status: 'in_progress' as const, progressPct: p, coveragePct: 10 });
+    const html = renderToString(<FloorProgressChart floors={[floor('1', 'Floor 33', 19), floor('2', 'Floor 39', 14)]} />);
+    const vb = /viewBox="0 0 (\d+) (\d+)"/.exec(html)!;
+    const maxW = Number(/max-width:(\d+)px/.exec(html)![1]);
+    expect(Number(vb[1])).toBeGreaterThanOrEqual(460);      // a sensible drawing width, bars share it
+    expect(maxW / Number(vb[1])).toBeLessThanOrEqual(1.3);  // scaled up by at most 30%, so text stays near 11-14px
+  });
+
   it('tower progress chart gives every tower a row with its percent and how many floors are analysed', () => {
     const html = renderToString(
       <TowerProgressChart towers={[

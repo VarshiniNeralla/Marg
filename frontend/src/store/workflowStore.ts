@@ -697,6 +697,15 @@ function pushNotif(
  * another keeps uploading — so rather than chase each cause, the counter is
  * re-based against reality on every hydrate.
  */
+/** `c123` -> `c-k3f9a2x81q-123`: random part first, counter last (see uploadCapture). */
+export function newCaptureId(counterId: string): string {
+  const n = /(\d+)$/.exec(counterId)?.[1] ?? '0';
+  const rand = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+    : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  return `c-${rand}-${n}`;
+}
+
 function highestIdSuffix(data: Partial<WorkflowDataState>): number {
   const collections: Array<{ id: string }[] | undefined> = [
     data.projects, data.towers, data.floors, data.flats, data.rooms,
@@ -1649,7 +1658,12 @@ export const useWorkflowStore = create<WorkflowState>()(
 
   // ── Captures ────────────────────────────────────────────────────────────────
   uploadCapture(roomId, fileCount, mediaAssets = [], capturedAtMs) {
-    const id = get().nextId('c');
+    // A capture id must be unique across EVERY device, not just on this one: the counter alone restarts from the highest
+    // id this device has seen, so two devices (or one that was offline) hand out the same `c<n>`, and the server stores
+    // captures by id - the second device's photo then replaced the first device's, leaving a point showing another
+    // floor's picture. The random part makes the id globally unique; the counter stays the trailing digits so
+    // highestIdSuffix keeps working.
+    const id = newCaptureId(get().nextId('c'));
     const room = get().rooms.find(r => r.id === roomId);
     // Missing room must NOT look like success — attachCaptureToPin treats any
     // non-empty id as "attached" and the file queue deletes local bytes.
