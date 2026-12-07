@@ -1,5 +1,7 @@
+import asyncio
 import hashlib
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -1266,39 +1268,65 @@ async def _list_all_for_snapshot(
     (114 → 82 → 48) with no user deletes.
     """
     query: dict[str, Any] = {"orgId": ctx.org_id, **(extra_filter or {})}
-    order = sort or [("createdAt", 1), ("_id", 1)]
-    items: list[dict[str, Any]] = []
-    skip = 0
-    while True:
-        cursor = db[collection].find(query).sort(order).skip(skip).limit(page_size)
-        batch = [_serialise(d) for d in await cursor.to_list(length=page_size)]
-        items.extend(batch)
-        if len(batch) < page_size:
-            break
-        skip += page_size
-        # Safety valve — pathological orgs shouldn't hang the request forever.
-        if skip >= 50_000:
-            logger.error(
-                "[workflow-snapshot] truncated collection={} at {} docs org={}",
-                collection,
-                skip,
-                ctx.org_id,
-            )
-            break
-    return items
+    if sort:
+        # A caller asked for a specific database order: keep the paged read for it.
+        items: list[dict[str, Any]] = []
+        skip = 0
+        while True:
+            cursor = db[collection].find(query).sort(sort).skip(skip).limit(page_size)
+            batch = [_serialise(d) for d in await cursor.to_list(length=page_size)]
+            items.extend(batch)
+            if len(batch) < page_size:
+                break
+            skip += page_size
+            if skip >= 50_000:
+                logger.error("[workflow-snapshot] truncated collection={} at {} docs org={}", collection, skip, ctx.org_id)
+                break
+        return items
+
+    # One streamed read, ordered afterwards in memory. This used to sort in the database and page with skip():
+    # with no index on createdAt every page re-sorted the whole collection, and the cost grew with every page
+    # (tens of thousands of points and rooms made the dashboard take many seconds to load).
+    raw = await db[collection].find(query).to_list(length=None)
+    raw.sort(key=lambda d: (str(d.get("createdAt") or ""), str(d.get("_id") or "")))
+    return [_serialise(d) for d in raw]
+
+
+_ORPHAN_HEAL_COOLDOWN_S = 600.0
+_orphan_heal_last: dict[str, float] = {}
+_orphan_heal_running: set[str] = set()
+_orphan_heal_tasks: set["asyncio.Task[None]"] = set()
+
+
+def _schedule_orphan_heal(db: AsyncIOMotorDatabase, org_id: str) -> None:
+    now = time.monotonic()
+    if org_id in _orphan_heal_running or now - _orphan_heal_last.get(org_id, -1e9) < _ORPHAN_HEAL_COOLDOWN_S:
+        return
+    _orphan_heal_running.add(org_id)
+
+    async def _run() -> None:
+        try:
+            from app.services.pin_orphan_service import restore_orphan_pins_for_org
+            restored = await restore_orphan_pins_for_org(db, org_id=org_id)
+            if restored:
+                logger.info("[workflow-snapshot] restored {} orphan pin(s) org={}", restored, org_id)
+        except Exception:
+            logger.exception("[workflow-snapshot] orphan pin restore failed org={}", org_id)
+        finally:
+            _orphan_heal_last[org_id] = time.monotonic()
+            _orphan_heal_running.discard(org_id)
+
+    task = asyncio.create_task(_run())
+    _orphan_heal_tasks.add(task)
+    task.add_done_callback(_orphan_heal_tasks.discard)
 
 
 @router.get("/workflow/snapshot", summary="Get all workflow data for the current organization")
 async def workflow_snapshot(ctx: CallerContext, db: DB):
-    # Heal pins deleted while their captures survived (gallery shows Pin N,
-    # plan/analysis does not) before the client hydrates.
-    try:
-        from app.services.pin_orphan_service import restore_orphan_pins_for_org
-        restored = await restore_orphan_pins_for_org(db, org_id=ctx.org_id)
-        if restored:
-            logger.info("[workflow-snapshot] restored {} orphan pin(s) org={}", restored, ctx.org_id)
-    except Exception:
-        logger.exception("[workflow-snapshot] orphan pin restore failed org={}", ctx.org_id)
+    # Heal pins deleted while their captures survived (gallery shows Pin N, plan/analysis does not). This walks every
+    # floor (several queries each, including a regex over all captures), so it no longer blocks the response: it
+    # runs in the background at most once per cooldown per organization and its result shows on a later load.
+    _schedule_orphan_heal(db, ctx.org_id)
 
     data = {}
     engineer_name = None
