@@ -88,3 +88,15 @@ export function buildFloorOptions(
     .filter(f => f.towerId === towerId)
     .map(f => ({ id: f.id, label: f.label }));
 }
+
+/**
+ * Floors worth offering in a gallery filter: "All floors", the floor that is currently selected (so the choice never
+ * disappears from under the user), and every floor that actually has captures. Floors with 0 captures are left out.
+ */
+export function floorsWithCaptures<T extends { id: string }>(
+  options: T[],
+  captureCount: (floorId: string) => number,
+  selectedId?: string | null,
+): T[] {
+  return options.filter(o => o.id === 'all' || o.id === selectedId || captureCount(o.id) > 0);
+}
