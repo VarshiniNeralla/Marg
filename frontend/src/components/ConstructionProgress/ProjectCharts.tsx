@@ -153,11 +153,17 @@ export function FloorProgressChart({ floors }: { floors: ProjectFloorRow[] }) {
   // Few floors: spread the bars across the whole card (the drawing scales to its width). Many floors: keep each
   // bar readable and let the chart scroll sideways.
   const L = 36, T = 20, B = 44, H = 230;
-  const GROUP = Math.max(48, Math.min(104, Math.floor((780 - L) / rows.length)));
+  const scrolls = rows.length > 12;
+  // The drawing is a fixed-size picture that is scaled to the card width. With 2 floors it used to be ~250 units
+  // wide and got stretched about 3x (35px labels, a 700px-tall chart). Give it a sensible minimum width, share that
+  // width between the bars, and never let it scale up by more than a little.
+  const MIN_W = 460;
+  const GROUP = scrolls
+    ? Math.max(48, Math.min(104, Math.floor((780 - L) / rows.length)))
+    : Math.max(48, (Math.max(MIN_W, L + rows.length * 104 + 8) - L - 8) / rows.length);
   const BAR = Math.max(24, Math.min(56, Math.floor(GROUP * 0.6)));
   const plotH = H - T - B;
-  const W = L + rows.length * GROUP + 8;
-  const scrolls = rows.length > 12;
+  const W = Math.round(L + rows.length * GROUP + 8);
   const y = (v: number) => T + plotH - (clamp(v) / 100) * plotH;
   const showTower = new Set(rows.map(r => r.towerName)).size > 1;
 
@@ -166,7 +172,7 @@ export function FloorProgressChart({ floors }: { floors: ProjectFloorRow[] }) {
       <Box sx={{ overflowX: 'auto' }}>
         <svg viewBox={`0 0 ${W} ${H}`} role="img"
           aria-label="Progress of each analysed floor"
-          style={{ display: 'block', width: '100%', minWidth: scrolls ? W : undefined, height: 'auto' }}>
+          style={{ display: 'block', width: '100%', minWidth: scrolls ? W : undefined, maxWidth: scrolls ? undefined : Math.round(W * 1.3), height: 'auto' }}>
           {[0, 25, 50, 75, 100].map(g => (
             <g key={g}>
               <line x1={L} x2={W - 4} y1={y(g)} y2={y(g)} stroke={P.border} />
