@@ -9,7 +9,7 @@ import { useWorkflowStore } from '@store/workflowStore';
 import { useAuthStore, getRoleLandingPath } from '@store/authStore';
 import { can } from '@/utils/permissions';
 import ConfirmDialog from '@shared/components/ConfirmDialog/ConfirmDialog';
-import { buildFloorOptions, floorSelectionLabel, locationFilterMenuPaperSx, locationFilterToolbarSx, type FloorOption } from '@/utils/locationFilters';
+import { buildFloorOptions, floorSelectionLabel, floorsWithCaptures, locationFilterMenuPaperSx, locationFilterToolbarSx, type FloorOption } from '@/utils/locationFilters';
 import { panoramaSourceOf, type RawCapture } from '@/utils/panoramaSource';
 import { PanoramaView, useNearViewport } from '@/components/ConstructionProgress/EvidencePanoramaCard';
 import { paginateGroups } from '@/utils/paginateGroups';
@@ -698,7 +698,9 @@ export default function CapturesPage() {
         transformOrigin={{ vertical: 'top', horizontal: 'left' }}
         slotProps={{ paper: { sx: locationFilterMenuPaperSx(floorMenuWidth ?? 200, colors.borderLight) } }}
       >
-        {[{ id: 'all', label: 'All floors' }, ...availableFloors].map(opt => {
+        {/* Only floors that have captures (plus "All floors" and the selected floor) - see floorsWithCaptures. */}
+        {floorsWithCaptures([{ id: 'all', label: 'All floors' }, ...availableFloors], floorCaptureCount, floorId)
+          .map(opt => {
           const isActive = floorId === opt.id;
           return (
             <MenuItem
