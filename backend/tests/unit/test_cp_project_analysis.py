@@ -253,7 +253,7 @@ def jobs(db, monkeypatch):
 
 
 def _fake_analysis(monkeypatch, *, fail_floors=(), calls=None):
-    async def analyze_floor(self, org_id, floor_id, as_of=None, analyzed_by=None):
+    async def analyze_floor(self, org_id, floor_id, as_of=None, analyzed_by=None, source="captures"):
         if calls is not None:
             calls.append(floor_id)
         if floor_id in fail_floors:
@@ -340,7 +340,7 @@ async def test_progress_is_visible_while_running(db, jobs, monkeypatch):
     await _world(db)
     seen: list[dict] = []
 
-    async def analyze_floor(self, org_id, floor_id, as_of=None, analyzed_by=None):
+    async def analyze_floor(self, org_id, floor_id, as_of=None, analyzed_by=None, source="captures"):
         seen.append(await jobs.get_status(org_id=ORG, project_id="p1"))
         return {"snapshotId": "s", "overallProgressPct": 1.0}
 

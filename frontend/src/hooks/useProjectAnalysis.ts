@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { constructionProgressService, type ProjectAnalyzeStart } from '@/services/constructionProgressService';
 import { isRunActive } from '@/utils/projectAnalysis';
+import type { AnalysisSource } from '@/utils/analysisSource';
 
 export const POLL_MS = 4000;
 
@@ -37,9 +38,11 @@ export function useProjectAnalyzeStatus(projectId: string | undefined) {
 export function useAnalyzeProject(projectId: string | undefined) {
   const qc = useQueryClient();
   // `void` in the variables type keeps `mutate()` / `mutateAsync()` callable with no argument (whole project).
-  return useMutation<ProjectAnalyzeStart, Error, { towerId?: string } | void>({
-    mutationFn: (vars) =>
-      constructionProgressService.analyzeProject(projectId!, { towerId: (vars as { towerId?: string } | undefined)?.towerId }),
+  return useMutation<ProjectAnalyzeStart, Error, { towerId?: string; source?: AnalysisSource } | void>({
+    mutationFn: (vars) => {
+      const v = (vars ?? {}) as { towerId?: string; source?: AnalysisSource };
+      return constructionProgressService.analyzeProject(projectId!, { towerId: v.towerId, source: v.source });
+    },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: statusKey(projectId ?? '') });
     },

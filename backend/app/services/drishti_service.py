@@ -802,6 +802,10 @@ def _trim_floor_snapshot(snapshot: Optional[dict[str, Any]]) -> Optional[dict[st
         "commonFinishing": snapshot.get("commonFinishing"),
         "flatProgress": snapshot.get("flatProgress"),
         "snapshotDate": snapshot.get("snapshotDate"),
+        # Which photos the report was made from: "captures" (Capture Gallery) or "tours" (published virtual tours).
+        "imageSource": snapshot.get("imageSource") or "captures",
+        "tourStops": snapshot.get("tourStops"),
+        "tourStopsAnalysed": snapshot.get("tourStopsAnalysed"),
     }
 
 

@@ -32,6 +32,23 @@ export interface RecoveredPhoto {
   thumbnailUrl?: string | null;
 }
 
+export interface RecoveredList {
+  items: RecoveredPhoto[];
+  /** Photos in this list (the visible ones, or the ones whose image file is gone). */
+  total: number;
+  /** Photos whose image file is missing from storage: kept, but not shown by default. */
+  hiddenTotal?: number;
+  /** Photos not checked for a file yet. */
+  uncheckedTotal?: number;
+}
+
+export interface RecoveredFileCheck {
+  checked: number;
+  ok: number;
+  missing: number;
+  remaining: number;
+}
+
 export interface RecoveredImportResult {
   found?: number;
   imported?: number;
@@ -39,8 +56,13 @@ export interface RecoveredImportResult {
 }
 
 export const workflowApiService = {
-  async listRecoveredPhotos(skip = 0, limit = 60): Promise<{ items: RecoveredPhoto[]; total: number }> {
-    return getData(apiClient.get('/recovered-photos', { params: { status: 'unassigned', skip, limit } }));
+  async listRecoveredPhotos(skip = 0, limit = 60, files: 'ok' | 'missing' = 'ok'): Promise<RecoveredList> {
+    return getData(apiClient.get('/recovered-photos', { params: { status: 'unassigned', files, skip, limit } }));
+  },
+
+  /** Marks which photos have their image file (one batch per call; repeat until remaining is 0). */
+  async checkRecoveredFiles(recheck = false): Promise<RecoveredFileCheck> {
+    return getData(apiClient.post('/recovered-photos/check-files', null, { params: recheck ? { recheck: true } : undefined }));
   },
 
   async importRecoveredPhotos(apply: boolean): Promise<RecoveredImportResult> {

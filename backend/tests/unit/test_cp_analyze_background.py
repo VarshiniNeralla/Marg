@@ -41,7 +41,7 @@ async def _add_user(db, role, org=ORG, active=True):
 
 
 def _fake_analysis(monkeypatch, *, fail=False):
-    async def analyze_floor(self, org_id, floor_id, as_of=None, analyzed_by=None):
+    async def analyze_floor(self, org_id, floor_id, as_of=None, analyzed_by=None, source="captures"):
         if fail:
             raise RuntimeError("vision model unavailable")
         return {
