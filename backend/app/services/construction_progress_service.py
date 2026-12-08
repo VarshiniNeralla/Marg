@@ -611,7 +611,49 @@ class ConstructionProgressService:
             "floorPlanImageUrl": str((floor_plan or {}).get("fileUrl") or (floor_plan or {}).get("file_url") or ""),
         }
 
-    async def _get_capture_refs(self, org_id: str, floor_id: str, floor_plan_id: str) -> list[CaptureRef]:
+    async def tour_capture_ids(self, org_id: str, floor_id: str, floor_plan_id: str = "") -> set[str]:
+        return set(await self.tour_steps(org_id, floor_id, floor_plan_id))
+
+    async def tour_steps(self, org_id: str, floor_id: str, floor_plan_id: str = "") -> dict[str, dict[str, Any]]:
+        """Capture ids that appear as stops in the floor's published virtual tours.
+
+        A tour is the series of 360 panoramas a person walks through (one stop per capture point), so these are the
+        photos the "analyse from virtual tours" choice looks at. Only published tours count.
+        """
+        ctx = await self._get_floor_context(org_id, floor_id) or {}
+        plan_id = floor_plan_id or ctx.get("floorPlanId") or ""
+        match: list[dict[str, Any]] = []
+        if plan_id:
+            match.append({"floorPlanId": plan_id})
+        if ctx.get("towerId") and ctx.get("floorLabel"):
+            match.append({"towerId": ctx["towerId"], "floorLabel": ctx["floorLabel"]})
+        if not match:
+            return {}
+        tours = await self._db["tours"].find(
+            {"orgId": org_id, "status": "published", "$or": match},
+            {"captureId": 1, "capture_id": 1, "steps": 1},
+        ).to_list(length=500)
+        found: dict[str, dict[str, Any]] = {}
+        for tour in tours:
+            steps = tour.get("steps") or []
+            for step in steps:
+                if not isinstance(step, dict):
+                    continue
+                cid = step.get("captureId") or step.get("capture_id")
+                if cid:
+                    found.setdefault(str(cid), {
+                        "pinId": step.get("pinId") or step.get("pin_id"),
+                        "panoramaUrl": step.get("panoramaUrl") or step.get("panorama_url"),
+                    })
+            if not steps:
+                cid = tour.get("captureId") or tour.get("capture_id")
+                if cid:
+                    found.setdefault(str(cid), {"pinId": None, "panoramaUrl": None})
+        return found
+
+    async def _get_capture_refs(
+        self, org_id: str, floor_id: str, floor_plan_id: str, *, source: str = "captures",
+    ) -> list[CaptureRef]:
         """Floor -> capture_pins -> captures (by captureIds AND by pin roomId).
 
         Captures don't reliably carry floorId, so pins are the join key. Linking
@@ -702,6 +744,20 @@ class ConstructionProgressService:
                 pin_by_capture[cap_id] = pin
                 capture_ids.append(cap_id)
 
+        tour_steps: dict[str, dict[str, Any]] = {}
+        if source == "tours":
+            # Every photo published in the floor's tours is analysed, even when its pin link was lost: the tour
+            # stop names the pin. (Photos that belong to another floor are still refused further down.)
+            tour_steps = await self.tour_steps(org_id, floor_id, floor_plan_id)
+            pins_by_id = {str(p.get("_id") or p.get("id")): p for p in pins}
+            for cid, step in tour_steps.items():
+                if cid in pin_by_capture:
+                    continue
+                pin = pins_by_id.get(str(step.get("pinId") or ""))
+                if pin:
+                    pin_by_capture[cid] = pin
+                    capture_ids.append(cid)
+
         if not capture_ids:
             return []
 
@@ -776,6 +832,7 @@ class ConstructionProgressService:
                 or cap.get("original_url")
                 or cap.get("originalFileUrl")
                 or cap.get("thumbnailUrl")
+                or (tour_steps.get(cap_id) or {}).get("panoramaUrl")
                 or ""
             )
             captured_at = (
@@ -794,6 +851,9 @@ class ConstructionProgressService:
                     image_url=image_url,
                 )
             )
+        if source == "tours":
+            # Only the photos that are stops in a published tour of this floor.
+            refs = [r for r in refs if r.capture_id in tour_steps]
         return refs
 
     async def _get_room_heatmap(
@@ -871,7 +931,9 @@ class ConstructionProgressService:
         *,
         as_of: datetime | None = None,
         analyzed_by: str | None = None,
+        source: str = "captures",
     ) -> dict[str, Any]:
+        source = "tours" if source == "tours" else "captures"
         context = await self._get_floor_context(org_id, floor_id)
         if not context:
             raise ValueError("Floor not found")
@@ -912,7 +974,14 @@ class ConstructionProgressService:
         scope_ids = await ConstructionProgressScopeService(self._db).get_effective_ids(org_id, floor_id)
         scoped_activities = scope_filtered_core(scope_ids)
         scope_set = {a.activity_id for a in scoped_activities}
-        captures = await self._get_capture_refs(org_id, floor_id, floor_plan_id)
+        captures = await self._get_capture_refs(org_id, floor_id, floor_plan_id, source=source)
+        if source == "tours" and not captures:
+            raise ValueError(
+                "This floor has no published virtual tour with photos to analyse. "
+                "Publish a tour, or choose the Capture Gallery images instead."
+            )
+        tour_stops_total = len(await self.tour_steps(org_id, floor_id, floor_plan_id)) if source == "tours" else None
+        tour_stops_used = len(captures) if source == "tours" else None
         # Defence-in-depth: never leave A/B/C on capture refs even if a stale
         # map briefly resolved them that way.
         captures = [
@@ -1372,6 +1441,11 @@ class ConstructionProgressService:
             "overallConfidencePct": result.overall_confidence_pct,
             "overallStatus": overall_status,
             "imagesAnalyzedCount": len(result.scored_capture_ids) or len(captures),
+            "imageSource": source,
+            # Tour runs: how many photos the published tours hold, and how many of them were analysed (a photo
+            # that belongs to another floor is left out).
+            "tourStops": tour_stops_total,
+            "tourStopsAnalysed": tour_stops_used,
             "activities": activity_docs,
             "roomHeatmap": room_heatmap,
             "heatmapPins": heatmap_pins,
@@ -1724,6 +1798,9 @@ def _serialize_snapshot(doc: dict[str, Any] | None) -> dict[str, Any] | None:
         "overallConfidencePct": doc.get("overallConfidencePct", 0.0),
         "overallStatus": doc.get("overallStatus", "in_progress"),
         "imagesAnalyzedCount": doc.get("imagesAnalyzedCount", 0),
+        "imageSource": doc.get("imageSource") or "captures",
+        "tourStops": doc.get("tourStops"),
+        "tourStopsAnalysed": doc.get("tourStopsAnalysed"),
         "activities": doc.get("activities", []),
         "roomHeatmap": doc.get("roomHeatmap", []),
         "heatmapPins": doc.get("heatmapPins", []),

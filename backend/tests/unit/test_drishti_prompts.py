@@ -229,3 +229,14 @@ def test_classifier_prompt_states_followup_scope_override_not_addition():
     lower = DRISHTI_CLASSIFIER_PROMPT.lower()
     assert "replaces" in lower or "overrides" in lower
     assert "does not mean" in lower or "it does not mean" in lower
+
+
+def test_drishti_is_told_which_photo_source_a_report_used():
+    from app.services import drishti_prompts, drishti_service
+
+    trimmed = drishti_service._trim_floor_snapshot({"overallProgressPct": 10, "imageSource": "tours", "tourStops": 12, "tourStopsAnalysed": 11})
+    assert trimmed["imageSource"] == "tours" and trimmed["tourStopsAnalysed"] == 11
+    # an older report has no source: it was made from the Capture Gallery
+    assert drishti_service._trim_floor_snapshot({"overallProgressPct": 10})["imageSource"] == "captures"
+    text = " ".join(str(v) for v in vars(drishti_prompts).values() if isinstance(v, str))
+    assert "imageSource" in text and "virtual tours" in text

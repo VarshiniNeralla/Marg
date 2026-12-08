@@ -17,6 +17,8 @@ import {
   projectIdsWithCaptures, runLabel, runPct, sortFloors, towerProgress, type SortDir, type SortKey, type StatusFilter,
 } from '@/utils/projectAnalysis';
 import { useAnalyzeProject, useProjectAnalyzeStatus, useProjectOverview } from '@/hooks/useProjectAnalysis';
+import AnalysisSourcePicker from '@/features/analysisSource/AnalysisSourcePicker';
+import { DEFAULT_ANALYSIS_SOURCE, type AnalysisSource } from '@/utils/analysisSource';
 import {
   Bar, ChartCard, FloorProgressChart, STATUS_COLOR, TowerProgressChart, pctColor,
 } from '@/components/ConstructionProgress/ProjectCharts';
@@ -127,6 +129,8 @@ export default function ProjectAnalysisPage() {
   const overview = useProjectOverview(projectId || undefined);
   const statusQ = useProjectAnalyzeStatus(projectId || undefined);
   const start = useAnalyzeProject(projectId || undefined);
+  // Which photos to analyse. Nothing chosen = the Capture Gallery images.
+  const [analysisSource, setAnalysisSource] = useState<AnalysisSource>(DEFAULT_ANALYSIS_SOURCE);
 
   const run = statusQ.data ?? overview.data?.lastRun ?? null;
   const running = isRunActive(run?.state) || start.isPending;
@@ -140,11 +144,13 @@ export default function ProjectAnalysisPage() {
     return (data?.towers ?? []).filter(t => ids.has(t.towerId));
   }, [data, capturedFloors]);
 
+  // The table lists only floors that have been analysed; floors with photos but no report yet are left out.
+  const analysedFloors = useMemo(() => capturedFloors.filter(r => r.status !== 'not_analysed'), [capturedFloors]);
   const rows = useMemo(
-    () => sortFloors(capturedFloors.filter(r => matchesFilter(r, filter)), sortKey, dir),
-    [capturedFloors, filter, sortKey, dir],
+    () => sortFloors(analysedFloors.filter(r => matchesFilter(r, filter)), sortKey, dir),
+    [analysedFloors, filter, sortKey, dir],
   );
-  const counts = useMemo(() => filterCounts(capturedFloors), [capturedFloors]);
+  const counts = useMemo(() => filterCounts(analysedFloors), [analysedFloors]);
   const paged = useMemo(() => pageSlice(rows, page, FLOORS_PAGE_SIZE), [rows, page]);
 
   // A different filter, sort or project starts again from the first page.
@@ -157,7 +163,7 @@ export default function ProjectAnalysisPage() {
 
   const handleAnalyse = async () => {
     try {
-      const res = await start.mutateAsync();
+      const res = await start.mutateAsync({ source: analysisSource });
       toast.success(
         `Started in the background: ${res.floorsQueued} floors queued, ${res.floorsSkippedNoPhotos} skipped (no photos). `
         + 'You can leave this page; you will be notified when it is done.',
@@ -197,6 +203,9 @@ export default function ProjectAnalysisPage() {
             {projects.map(p => <MenuItem key={p.id} value={p.id} sx={{ fontSize: '0.875rem' }}>{p.name}</MenuItem>)}
           </Select>
         </Box>
+        {canRun && (
+          <AnalysisSourcePicker value={analysisSource} onChange={setAnalysisSource} disabled={running} />
+        )}
         {canRun && (
           <Button
             onClick={() => void handleAnalyse()} disabled={!projectId || running}

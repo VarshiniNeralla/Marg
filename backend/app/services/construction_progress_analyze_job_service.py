@@ -61,6 +61,7 @@ def _serialize_job(doc: dict[str, Any]) -> dict[str, Any]:
         "runInBackground": bool(doc.get("runInBackground")),
         "floorLabel": doc.get("floorLabel"),
         "overallProgressPct": doc.get("overallProgressPct"),
+        "source": doc.get("source") or "captures",
     }
 
 
@@ -76,6 +77,7 @@ class ConstructionProgressAnalyzeJobService:
         analyzed_by: str | None,
         background: bool = False,
         dispatch: bool = True,
+        source: str = "captures",
     ) -> dict[str, Any]:
         """Queue (or join) an analysis. With ``background=True`` the requester and
         the organisation's admins get an in-app notification when it finishes.
@@ -130,6 +132,8 @@ class ConstructionProgressAnalyzeJobService:
                 "notifiedAt": None,
                 "floorLabel": floor_label,
                 "overallProgressPct": None,
+                # Which photos this run analyses: the capture gallery (default) or the published virtual tours.
+                "source": "tours" if source == "tours" else "captures",
             }
         )
         logger.info("[cp-analyze-job] queued job={} floor={} background={}", job_id, floor_id, background)
@@ -325,7 +329,7 @@ class ConstructionProgressAnalyzeJobService:
         try:
             service = ConstructionProgressService(self._db)
             snapshot = await service.analyze_floor(
-                org_id, floor_id, analyzed_by=analyzed_by,
+                org_id, floor_id, analyzed_by=analyzed_by, source=claimed.get("source") or "captures",
             )
             snapshot_id = snapshot.get("snapshotId") if isinstance(snapshot, dict) else None
             snap = snapshot if isinstance(snapshot, dict) else {}

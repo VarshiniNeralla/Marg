@@ -10,6 +10,8 @@ A photo only becomes a normal capture when a person assigns it to a capture poin
 """
 from __future__ import annotations
 
+import asyncio
+import os
 import re
 from datetime import datetime, timezone
 from typing import Any
@@ -117,6 +119,61 @@ async def import_unattached(db: AsyncIOMotorDatabase, org_id: str, *, apply: boo
     return result
 
 
+def _media_rel(url: Any) -> str | None:
+    m = re.search(r"/media/([^?]+)", str(url or ""))
+    return m.group(1) if m else None
+
+
+def panorama_file_exists(asset: dict[str, Any] | None) -> bool:
+    """True when the photo's image file is really in storage (the stitched panorama, else the original)."""
+    from app.services import object_store
+    from app.services.local_media_service import upload_root
+
+    a = asset or {}
+    rel = _media_rel(a.get("processed_panorama_url")) or _media_rel(a.get("original_url"))
+    if not rel:
+        return False
+    try:
+        if object_store.s3_enabled():
+            return any(object_store.object_exists(k) for k in object_store.candidate_keys(rel))
+        return os.path.exists(os.path.join(str(upload_root()), rel))
+    except Exception:
+        return False        # cannot tell right now: leave it unchecked rather than wrongly hiding it
+
+
+async def check_files(db: AsyncIOMotorDatabase, org_id: str, *, limit: int = 300, recheck_missing: bool = False) -> dict[str, int]:
+    """Mark which unassigned photos have an image file in storage (`fileStatus` ok / missing).
+
+    Works in batches so one request stays short; the caller repeats until `remaining` is 0. Only this
+    collection is written. `recheck_missing` first forgets earlier "missing" marks (for after files are restored).
+    """
+    if recheck_missing:
+        await db[RECOVERED].update_many(
+            {"orgId": org_id, "status": "unassigned", "fileStatus": "missing"},
+            {"$unset": {"fileStatus": "", "fileCheckedAt": ""}},
+        )
+    query = {"orgId": org_id, "status": "unassigned", "fileStatus": {"$exists": False}}
+    docs = await db[RECOVERED].find(query, {"asset": 1}).limit(limit).to_list(length=limit)
+    sem = asyncio.Semaphore(16)
+
+    async def one(doc: dict[str, Any]) -> tuple[Any, bool]:
+        async with sem:
+            return doc["_id"], await asyncio.to_thread(panorama_file_exists, doc.get("asset"))
+
+    results = await asyncio.gather(*(one(d) for d in docs))
+    now = datetime.now(timezone.utc).isoformat()
+    ok = missing = 0
+    for doc_id, exists in results:
+        await db[RECOVERED].update_one(
+            {"_id": doc_id, "orgId": org_id},
+            {"$set": {"fileStatus": "ok" if exists else "missing", "fileCheckedAt": now}},
+        )
+        ok += 1 if exists else 0
+        missing += 0 if exists else 1
+    remaining = await db[RECOVERED].count_documents(query)
+    return {"checked": len(docs), "ok": ok, "missing": missing, "remaining": remaining}
+
+
 def public_view(doc: dict[str, Any]) -> dict[str, Any]:
     asset = doc.get("asset") or {}
     return {
@@ -125,6 +182,7 @@ def public_view(doc: dict[str, Any]) -> dict[str, Any]:
         "cameraTimeLocal": doc.get("cameraTimeLocal"),
         "uploadedAt": doc.get("uploadedAt"),
         "status": doc.get("status"),
+        "fileStatus": doc.get("fileStatus"),
         "captureId": doc.get("captureId"),
         "assignedToPinId": doc.get("assignedToPinId"),
         "originalUrl": asset.get("original_url") or asset.get("original_file_url"),

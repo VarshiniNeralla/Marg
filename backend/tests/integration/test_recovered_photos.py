@@ -165,3 +165,69 @@ async def test_field_engineers_cannot_see_or_change_recovered_photos(client, moc
     assert (await client.post("/api/v1/recovered-photos/import?apply=true", headers=h)).status_code == 403
     assert (await client.post("/api/v1/recovered-photos/x/assign", headers=h, json={"pinId": "pin-1"})).status_code == 403
     assert await mock_db.recovered_photos.count_documents({}) == 0
+
+
+def _fake_exists(present):
+    def check(asset):
+        return any(p in str((asset or {}).get("processed_panorama_url")) for p in present)
+    return check
+
+
+@pytest.mark.asyncio
+async def test_photos_without_an_image_file_are_hidden_until_asked_for(client, mock_db, monkeypatch):
+    from app.services import recovered_photos_service as svc
+
+    await _seed(mock_db)
+    await client.post("/api/v1/recovered-photos/import?apply=true", headers=_hdr())
+    before = await _snapshot_other_collections(mock_db)
+    monkeypatch.setattr(svc, "panorama_file_exists", _fake_exists(["/b.jpg"]))   # b is there, c is gone
+
+    # before any check nothing is hidden, but the page is told how many are unchecked
+    first = (await client.get("/api/v1/recovered-photos", headers=_hdr())).json()["data"]
+    assert first["total"] == 2 and first["uncheckedTotal"] == 2 and first["hiddenTotal"] == 0
+
+    res = await client.post("/api/v1/recovered-photos/check-files", headers=_hdr())
+    assert res.json()["data"] == {"checked": 2, "ok": 1, "missing": 1, "remaining": 0}
+
+    shown = (await client.get("/api/v1/recovered-photos", headers=_hdr())).json()["data"]
+    assert [i["id"] for i in shown["items"]] == ["rec-job-orphan-1"] and shown["total"] == 1
+    assert shown["hiddenTotal"] == 1 and shown["uncheckedTotal"] == 0
+    hidden = (await client.get("/api/v1/recovered-photos?files=missing", headers=_hdr())).json()["data"]
+    assert [i["id"] for i in hidden["items"]] == ["rec-job-orphan-2"] and hidden["items"][0]["fileStatus"] == "missing"
+    assert await _snapshot_other_collections(mock_db) == before     # only recovered_photos was written
+
+
+@pytest.mark.asyncio
+async def test_a_photo_with_a_missing_file_cannot_be_assigned(client, mock_db, monkeypatch):
+    from app.services import recovered_photos_service as svc
+
+    await _seed(mock_db)
+    await client.post("/api/v1/recovered-photos/import?apply=true", headers=_hdr())
+    monkeypatch.setattr(svc, "panorama_file_exists", _fake_exists(["/b.jpg"]))
+    await client.post("/api/v1/recovered-photos/check-files", headers=_hdr())
+    r = await client.post("/api/v1/recovered-photos/rec-job-orphan-2/assign", headers=_hdr(), json={"pinId": "pin-1"})
+    assert r.status_code in (400, 422)
+    assert (await mock_db.recovered_photos.find_one({"_id": "rec-job-orphan-2"}))["status"] == "unassigned"
+    assert await mock_db.captures.count_documents({"roomId": ROOM}) == 1
+
+
+@pytest.mark.asyncio
+async def test_recheck_brings_a_restored_photo_back_and_batches_report_what_is_left(client, mock_db, monkeypatch):
+    from app.services import recovered_photos_service as svc
+
+    await _seed(mock_db)
+    await client.post("/api/v1/recovered-photos/import?apply=true", headers=_hdr())
+    monkeypatch.setattr(svc, "panorama_file_exists", _fake_exists([]))            # nothing there yet
+    await client.post("/api/v1/recovered-photos/check-files", headers=_hdr())
+    assert (await client.get("/api/v1/recovered-photos", headers=_hdr())).json()["data"]["total"] == 0
+
+    monkeypatch.setattr(svc, "panorama_file_exists", _fake_exists(["/b.jpg", "/c.jpg"]))   # files restored
+    again = await client.post("/api/v1/recovered-photos/check-files?recheck=true", headers=_hdr())
+    assert again.json()["data"]["ok"] == 2 and again.json()["data"]["remaining"] == 0
+    assert (await client.get("/api/v1/recovered-photos", headers=_hdr())).json()["data"]["total"] == 2
+
+
+@pytest.mark.asyncio
+async def test_field_engineers_cannot_check_files(client, mock_db):
+    r = await client.post("/api/v1/recovered-photos/check-files", headers=_hdr(role="field_engineer", user_id=str(ObjectId())))
+    assert r.status_code in (401, 403)

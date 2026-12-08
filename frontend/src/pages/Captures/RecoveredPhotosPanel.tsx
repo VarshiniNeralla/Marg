@@ -102,6 +102,10 @@ export default function RecoveredPhotosView({
   const [page, setPage] = useState(1);
   const [items, setItems] = useState<RecoveredPhoto[]>([]);
   const [total, setTotal] = useState(0);
+  const [hiddenTotal, setHiddenTotal] = useState(0);
+  // Photos whose image file is gone are kept out of the list; this switches to them.
+  const [showHidden, setShowHidden] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -112,6 +116,8 @@ export default function RecoveredPhotosView({
   const [towerId, setTowerId] = useState('');
   const [floorId, setFloorId] = useState('');
   const [pinId, setPinId] = useState('');
+  const unchecked = useRef(0);
+  const autoChecked = useRef(false);
 
   const projects = useWorkflowStore(s => s.projects);
   const towers = useWorkflowStore(s => s.towers);
@@ -122,9 +128,11 @@ export default function RecoveredPhotosView({
   const load = useCallback(async (p: number) => {
     setLoading(true);
     try {
-      const res = await workflowApiService.listRecoveredPhotos((p - 1) * pageSize, pageSize);
+      const res = await workflowApiService.listRecoveredPhotos((p - 1) * pageSize, pageSize, showHidden ? 'missing' : 'ok');
       setItems(res.items ?? []);
       setTotal(res.total ?? 0);
+      setHiddenTotal(res.hiddenTotal ?? 0);
+      unchecked.current = res.uncheckedTotal ?? 0;
       // Stepped past the last page after assigning/hiding the final photo of a page.
       if ((res.items ?? []).length === 0 && (res.total ?? 0) > 0 && p > 1) setPage(p - 1);
     } catch {
@@ -133,9 +141,33 @@ export default function RecoveredPhotosView({
     } finally {
       setLoading(false);
     }
-  }, [pageSize]);
+  }, [pageSize, showHidden]);
 
   useEffect(() => { void load(page); }, [load, page]);
+
+  /** Works out which photos have their image file, a batch at a time, then reloads. Runs by itself when needed. */
+  const checkFiles = useCallback(async (recheck = false) => {
+    setChecking(true);
+    try {
+      let r = await workflowApiService.checkRecoveredFiles(recheck);
+      while (r.remaining > 0 && r.checked > 0) r = await workflowApiService.checkRecoveredFiles(false);
+    } catch {
+      /* leave the list as it is: unchecked photos stay visible, with the preview fallback */
+    } finally {
+      setChecking(false);
+    }
+    await load(1);
+    setPage(1);
+    onChanged();
+  }, [load, onChanged]);
+
+  useEffect(() => {
+    if (!loading && unchecked.current > 0 && !checking && !autoChecked.current) {
+      autoChecked.current = true;      // once per visit: a failing check must not loop
+      void checkFiles();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading]);
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
@@ -226,12 +258,26 @@ export default function RecoveredPhotosView({
             Unassigned photos
           </Typography>
           <Typography sx={{ fontSize: '0.75rem', color: colors.textMuted }}>
-            {total} photo{total !== 1 ? 's' : ''} saved but not on any capture point. Assign each to its point, or hide it.
+            {showHidden
+              ? `${total} photo${total !== 1 ? 's' : ''} whose image file is missing from storage. They are kept, but cannot be viewed or assigned.`
+              : `${total} photo${total !== 1 ? 's' : ''} saved but not on any capture point. Assign each to its point, or hide it.`}
+            {checking ? ' Checking image files…' : ''}
           </Typography>
         </Box>
+        {(hiddenTotal > 0 || showHidden) && (
+          <Button
+            size="small" variant={showHidden ? 'contained' : 'outlined'} color="inherit" data-testid="toggle-hidden-photos"
+            onClick={() => { setShowHidden(v => !v); setPage(1); }}
+          >
+            {showHidden ? 'Back to photos' : `Show hidden photos (${hiddenTotal})`}
+          </Button>
+        )}
+        {isAdmin && showHidden && (
+          <Button size="small" variant="outlined" disabled={checking} onClick={() => void checkFiles(true)}>Re-check files</Button>
+        )}
         {isAdmin && (
           <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
-            <Button size="small" variant="outlined" disabled={busy} onClick={() => runScan(false)}>Scan for unattached photos</Button>
+            <Button size="small" variant="outlined" disabled={busy || checking} onClick={() => runScan(false)}>Scan for unattached photos</Button>
             {scan !== null && scan > 0 && (
               <Button size="small" variant="contained" disabled={busy} onClick={() => runScan(true)}>Add {scan} photos</Button>
             )}
@@ -243,21 +289,31 @@ export default function RecoveredPhotosView({
 
       {!loading && items.length === 0 ? (
         <Box sx={{ py: 8, textAlign: 'center', border: `1.5px dashed ${colors.border}`, borderRadius: '18px', backgroundColor: colors.white }}>
-          <Typography sx={{ fontSize: '1rem', fontWeight: 700, color: colors.textStrong }}>No unassigned photos</Typography>
+          <Typography sx={{ fontSize: '1rem', fontWeight: 700, color: colors.textStrong }}>
+            {showHidden ? 'No hidden photos' : 'No unassigned photos'}
+          </Typography>
         </Box>
       ) : (
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0,1fr))', sm: 'repeat(3, minmax(0,1fr))', md: 'repeat(4, minmax(0,1fr))' }, gap: { xs: 1.25, sm: 2 } }}>
           {items.map(p => {
             return (
               <Box key={p.id} sx={{ minWidth: 0 }}>
-                <PhotoTile photo={p} onEnlarge={() => setViewing(p)} />
+                {showHidden ? (
+                  <Box sx={{ aspectRatio: '4 / 3', borderRadius: { xs: '10px', sm: '14px' }, background: '#e5e7eb', display: 'flex', alignItems: 'center', justifyContent: 'center', p: 1, textAlign: 'center' }}>
+                    <Typography sx={{ fontSize: '0.6875rem', color: colors.textMuted }}>Image file missing</Typography>
+                  </Box>
+                ) : (
+                  <PhotoTile photo={p} onEnlarge={() => setViewing(p)} />
+                )}
                 <Typography noWrap sx={{ fontSize: '0.75rem', fontWeight: 600, color: colors.textStrong, mt: 0.75 }}>
                   {p.cameraTimeLocal || p.uploadedAt || p.filename}
                 </Typography>
-                <Box sx={{ display: 'flex', gap: 0.5, ml: -0.75 }}>
-                  <Button size="small" disabled={busy} onClick={() => openAssign(p)}>Assign</Button>
-                  <Button size="small" color="inherit" disabled={busy} onClick={() => hide(p)}>Hide</Button>
-                </Box>
+                {!showHidden && (
+                  <Box sx={{ display: 'flex', gap: 0.5, ml: -0.75 }}>
+                    <Button size="small" disabled={busy} onClick={() => openAssign(p)}>Assign</Button>
+                    <Button size="small" color="inherit" disabled={busy} onClick={() => hide(p)}>Hide</Button>
+                  </Box>
+                )}
               </Box>
             );
           })}

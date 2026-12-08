@@ -114,6 +114,7 @@ class DrishtiContextService:
                 "overallProgressPct": latest.get("overallProgressPct") if latest else None,
                 "overallStatus": latest.get("overallStatus") if latest else None,
                 "lastInspection": (latest.get("summaryCards") or {}).get("lastInspection") if latest else None,
+                "imageSource": (latest.get("imageSource") or "captures") if latest else None,
                 "analyzed": latest is not None,
             })
 

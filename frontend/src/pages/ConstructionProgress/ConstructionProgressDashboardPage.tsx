@@ -24,6 +24,8 @@ import FloorPlanHeatmapOverlay from '@/components/ConstructionProgress/FloorPlan
 import ProgressTimelineChart from '@/components/ConstructionProgress/ProgressTimelineChart';
 import ProgressComparisonView from '@/components/ConstructionProgress/ProgressComparisonView';
 import ConfirmDialog from '@shared/components/ConfirmDialog/ConfirmDialog';
+import AnalysisSourcePicker from '@/features/analysisSource/AnalysisSourcePicker';
+import { ANALYSIS_SOURCE_LABEL, DEFAULT_ANALYSIS_SOURCE, normalizeAnalysisSource, type AnalysisSource } from '@/utils/analysisSource';
 import { exportConstructionProgressPdf } from '@/utils/constructionProgressPdf';
 import { exportConstructionProgressExcel } from '@/utils/constructionProgressExcel';
 
@@ -40,6 +42,8 @@ export default function ConstructionProgressDashboardPage() {
   const [snapshot, setSnapshot] = useState<FloorProgressSnapshot | null>(null);
   const [notAnalyzed, setNotAnalyzed] = useState(false);
   const [chooseOpen, setChooseOpen] = useState(false);
+  // Which photos the next analysis uses. Nothing chosen = the Capture Gallery images.
+  const [analysisSource, setAnalysisSource] = useState<AnalysisSource>(DEFAULT_ANALYSIS_SOURCE);
   const canEditScope = useAuthStore(s => isManagerOrAdmin(s.user));
   // Only managers and admins may read the activity list, so only they ask for it (it feeds the summary line).
   const { data: floorScope } = useFloorScope(canEditScope ? floorId : undefined);
@@ -194,7 +198,7 @@ export default function ConstructionProgressDashboardPage() {
     setAnalyzeIsReanalysis(isReanalysis);
     setAnalyzing(true);
     try {
-      const job = await constructionProgressService.analyzeFloor(floorId);
+      const job = await constructionProgressService.analyzeFloor(floorId, { source: analysisSource });
       setActiveJobId(job.jobId);
       if (job.status === 'completed' && job.snapshotId) {
         const detail = await constructionProgressService.getFloorDetail(floorId);
@@ -224,7 +228,7 @@ export default function ConstructionProgressDashboardPage() {
     const isReanalysis = !!snapshot;
     setBackgroundRunning(true);
     try {
-      const job = await constructionProgressService.analyzeFloor(floorId, { background: true });
+      const job = await constructionProgressService.analyzeFloor(floorId, { background: true, source: analysisSource });
       if (job.status === 'failed') {
         setBackgroundRunning(false);
         setBgNotice({ text: job.error || 'The analysis could not be started.', severity: 'error' });
@@ -279,7 +283,7 @@ export default function ConstructionProgressDashboardPage() {
     const goToProject = () => navigate(`/construction-progress/project-analysis?project=${encodeURIComponent(projectId)}`);
     try {
       const res = await constructionProgressService.analyzeProject(
-        projectId, applyTo === 'tower' ? { towerId: scope.towerId } : {},
+        projectId, { ...(applyTo === 'tower' ? { towerId: scope.towerId } : {}), source: analysisSource },
       );
       toast.success(
         `Analysis started for ${res.floorsQueued} floor${res.floorsQueued === 1 ? '' : 's'}`
@@ -402,6 +406,15 @@ export default function ConstructionProgressDashboardPage() {
         }}
       >
         <ArrowBackRounded sx={{ fontSize: 16 }} /> All floors
+      </Box>
+
+      <Box sx={{ mb: 3, display: 'flex', gap: 2, alignItems: 'flex-end', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+        <AnalysisSourcePicker value={analysisSource} onChange={setAnalysisSource} disabled={analyzing || backgroundRunning} />
+        {snapshot && (
+          <Typography data-testid="snapshot-source" sx={{ fontSize: '0.75rem', color: P.muted }}>
+            This report was made from: {ANALYSIS_SOURCE_LABEL[normalizeAnalysisSource(snapshot.imageSource)]}
+          </Typography>
+        )}
       </Box>
 
       {notAnalyzed || !snapshot ? (

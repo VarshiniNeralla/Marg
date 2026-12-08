@@ -1,5 +1,6 @@
 import apiClient from './apiClient';
 import type { ApiResponse } from '@/types/dto';
+import { analysisSourceParam, normalizeAnalysisSource, type AnalysisSource } from '@/utils/analysisSource';
 
 export type ActivitySection = 'flat' | 'common';
 
@@ -214,6 +215,8 @@ export interface FloorProgressSnapshot {
   overallConfidencePct: number;
   overallStatus: ActivityStatus;
   imagesAnalyzedCount: number;
+  /** Which photos this report was made from. Older reports have no value: they used the capture gallery. */
+  imageSource?: 'captures' | 'tours';
   activities: ActivityAssessment[];
   roomHeatmap: RoomHeatmapEntry[];
   /** Present on snapshots created after pin/box alignment fix. */
@@ -512,14 +515,16 @@ export const constructionProgressService = {
     return unwrap(apiClient.get(`/construction-progress/floors/${floorId}`));
   },
 
-  analyzeFloor(floorId: string, opts: { background?: boolean } = {}): Promise<AnalyzeJob> {
+  analyzeFloor(floorId: string, opts: { background?: boolean; source?: AnalysisSource } = {}): Promise<AnalyzeJob> {
     // Starts a background job — the HTTP call returns immediately. Poll
     // getAnalyzeJob / getActiveAnalyzeJob until completed|failed.
     // background=true additionally asks the server to notify when it finishes.
     return unwrap(
       apiClient.post(`/construction-progress/floors/${floorId}/analyze`, undefined, {
         timeout: 60_000,
-        params: opts.background ? { background: true } : undefined,
+        params: (opts.background || normalizeAnalysisSource(opts.source) === 'tours')
+          ? { ...(opts.background ? { background: true } : {}), ...(analysisSourceParam(opts.source) ?? {}) }
+          : undefined,
       }),
     );
   },
@@ -562,10 +567,13 @@ export const constructionProgressService = {
   },
 
   /** Whole project, or only one tower's floors when `towerId` is given. */
-  analyzeProject(projectId: string, opts: { towerId?: string } = {}): Promise<ProjectAnalyzeStart> {
-    return unwrap(apiClient.post(`/construction-progress/projects/${projectId}/analyze`, undefined, {
+  analyzeProject(projectId: string, opts: { towerId?: string; floorIds?: string[]; source?: AnalysisSource } = {}): Promise<ProjectAnalyzeStart> {
+    const params = { ...(opts.towerId ? { towerId: opts.towerId } : {}), ...(analysisSourceParam(opts.source) ?? {}) };
+    // Only the ticked floors are analysed when floorIds is given.
+    const body = opts.floorIds ? { floorIds: opts.floorIds } : undefined;
+    return unwrap(apiClient.post(`/construction-progress/projects/${projectId}/analyze`, body, {
       timeout: 60_000,
-      params: opts.towerId ? { towerId: opts.towerId } : undefined,
+      params: Object.keys(params).length ? params : undefined,
     }));
   },
 

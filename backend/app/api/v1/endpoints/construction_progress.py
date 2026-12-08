@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Body, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
 from app.core.dependencies import CallerContext, DB, ManagerOrAdminUser, AdminUser
@@ -122,6 +122,7 @@ async def analyze_floor(
         False,
         description="Run in background: notify the requester and org admins when the analysis finishes.",
     ),
+    source: str = Query("captures", pattern="^(captures|tours)$", description="Photos to analyse: the capture gallery (default) or the published virtual tours."),
 ):
     """Enqueue analyze work and return a pollable job.
 
@@ -140,6 +141,7 @@ async def analyze_floor(
         floor_id=floor_id,
         analyzed_by=ctx.user_id,
         background=background,
+        source=source,
     )
     return success_response(data=job, message="Progress analysis started")
 
@@ -291,12 +293,20 @@ async def analyze_project(
     db: DB,
     _manager_or_admin: ManagerOrAdminUser,
     tower_id: str | None = Query(default=None, alias="towerId", description="Only analyse the floors of this tower"),
+    source: str = Query("captures", pattern="^(captures|tours)$", description="Photos to analyse: the capture gallery (default) or the published virtual tours."),
+    body: dict | None = Body(default=None, description='Optional {"floorIds": [...]}: analyse only these floors (ticked floors, or every floor of ticked towers).'),
 ):
     from app.services.construction_progress_project_job_service import ConstructionProgressProjectJobService
 
+    raw_ids = (body or {}).get("floorIds")
+    floor_ids = [str(f) for f in raw_ids if f] if isinstance(raw_ids, list) else None
+    if isinstance(raw_ids, list) and not floor_ids:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Select at least one floor to analyse")
+
     await _assert_project_access(ctx, db, project_id)
     job = await ConstructionProgressProjectJobService(db).start(
-        org_id=ctx.org_id, project_id=project_id, analyzed_by=ctx.user_id, tower_id=tower_id or None,
+        org_id=ctx.org_id, project_id=project_id, analyzed_by=ctx.user_id, tower_id=tower_id or None, source=source,
+        floor_ids=floor_ids,
     )
     return success_response(data=job, message="Project analysis started")
 

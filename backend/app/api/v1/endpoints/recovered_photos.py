@@ -24,11 +24,15 @@ async def list_recovered_photos(
     db: DB,
     _=Depends(require_manager_or_admin),
     status: str = Query("unassigned", pattern="^(unassigned|assigned|dismissed)$"),
+    files: str = Query("ok", pattern="^(ok|missing)$", description="ok: photos whose image file is there (or not checked yet); missing: photos whose file is gone"),
     skip: int = Query(0, ge=0),
     limit: int = Query(60, ge=1, le=200),
 ):
-    query = {"orgId": ctx.org_id, "status": status}
+    base = {"orgId": ctx.org_id, "status": status}
+    query = {**base, "fileStatus": "missing"} if files == "missing" else {**base, "fileStatus": {"$ne": "missing"}}
     total = await db[svc.RECOVERED].count_documents(query)
+    hidden_total = await db[svc.RECOVERED].count_documents({**base, "fileStatus": "missing"})
+    unchecked_total = await db[svc.RECOVERED].count_documents({**base, "fileStatus": {"$exists": False}})
     docs = (
         await db[svc.RECOVERED]
         .find(query)
@@ -37,7 +41,23 @@ async def list_recovered_photos(
         .limit(limit)
         .to_list(length=limit)
     )
-    return success_response(data={"items": [svc.public_view(d) for d in docs], "total": total})
+    return success_response(data={
+        "items": [svc.public_view(d) for d in docs],
+        "total": total,
+        "hiddenTotal": hidden_total,
+        "uncheckedTotal": unchecked_total,
+    })
+
+
+@router.post("/recovered-photos/check-files", summary="Mark which unassigned photos have their image file (a batch per call)")
+async def check_recovered_files(
+    ctx: CallerContext,
+    db: DB,
+    _=Depends(require_manager_or_admin),
+    recheck: bool = Query(False, description="Forget earlier 'missing' marks first (use after files were restored)"),
+):
+    result = await svc.check_files(db, ctx.org_id, recheck_missing=recheck)
+    return success_response(data=result)
 
 
 @router.post("/recovered-photos/import", summary="Find unattached photos and add them here (dry run unless apply=true)")
@@ -68,6 +88,9 @@ async def assign_recovered_photo(
         raise NotFoundException("capture pin", pin_id)
 
     # Claim the photo first so two people cannot assign it twice.
+    existing = await db[svc.RECOVERED].find_one({"_id": photo_id, "orgId": ctx.org_id, "status": "unassigned"})
+    if existing and existing.get("fileStatus") == "missing":
+        raise ValidationException("This photo's image file is missing, so it cannot be added to a capture point")
     claimed = await db[svc.RECOVERED].find_one_and_update(
         {"_id": photo_id, "orgId": ctx.org_id, "status": "unassigned"},
         {"$set": {"status": "assigning", "updatedAt": _now()}},

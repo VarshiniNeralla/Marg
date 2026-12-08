@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Box, Typography, CircularProgress, Select, MenuItem, IconButton, Modal, Button, Pagination } from '@mui/material';
+import { Box, Typography, CircularProgress, Select, MenuItem, IconButton, Modal, Button, Pagination, Checkbox, FormControlLabel } from '@mui/material';
 import { InsightsRounded, ChevronRightRounded, HourglassEmptyRounded, FolderOpenRounded, BusinessRounded, LayersRounded, DeleteOutlineRounded } from '@mui/icons-material';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import AnalysisSourcePicker from '@/features/analysisSource/AnalysisSourcePicker';
+import { DEFAULT_ANALYSIS_SOURCE, type AnalysisSource } from '@/utils/analysisSource';
 import { colors, motion } from '@theme/tokens';
 import { formatDate } from '@/utils/dateFormat';
 import { pageSlice } from '@/utils/evidenceImages';
@@ -201,7 +203,15 @@ function FloorCard({ floor, onDelete }: { floor: FloorSummary; onDelete?: (floor
           </Typography>
         </Box>
 
-        <ChevronRightRounded sx={{ fontSize: 20, color: P.subtle, flexShrink: 0 }} />
+        <Button
+          variant="outlined"
+          size="small"
+          endIcon={<ChevronRightRounded sx={{ fontSize: 18 }} />}
+          data-testid="open-report"
+          sx={{ textTransform: 'none', fontWeight: 700, borderRadius: '8px', flexShrink: 0 }}
+        >
+          Open
+        </Button>
       </Box>
 
       {floor.analyzed && onDelete && (
@@ -229,6 +239,12 @@ export default function ConstructionProgressOverviewPage() {
   const [pendingDelete, setPendingDelete] = useState<FloorSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [reportsPageNo, setReportsPageNo] = useState(1);
+  const navigate = useNavigate();
+  // Which photos to analyse. Nothing chosen = the Capture Gallery images.
+  const [analysisSource, setAnalysisSource] = useState<AnalysisSource>(DEFAULT_ANALYSIS_SOURCE);
+  const [startingTower, setStartingTower] = useState(false);
+  // Floors ticked for analysis (a tower's checkbox ticks all its floors).
+  const [pickedFloorIds, setPickedFloorIds] = useState<Set<string>>(new Set());
 
   const allProjects = useWorkflowStore(s => s.projects);
   const allTowers = useWorkflowStore(s => s.towers);
@@ -270,12 +286,71 @@ export default function ConstructionProgressOverviewPage() {
     [allFloors, selectedTower, floorIdsWithCaptures],
   );
 
+  // Floors of the chosen project that have photos, grouped by tower, for the tick boxes.
+  const pickGroups = useMemo(() => {
+    if (!selectedProject) return [];
+    const byTower = new Map<string, { id: string; name: string; floors: { id: string; label: string }[] }>();
+    for (const f of floors) {
+      if (f.projectId !== selectedProject) continue;
+      let g = byTower.get(f.towerId);
+      if (!g) {
+        g = { id: f.towerId, name: allTowers.find(t => t.id === f.towerId)?.name ?? 'Tower', floors: [] };
+        byTower.set(f.towerId, g);
+      }
+      g.floors.push({ id: f.floorId, label: floorHeading(f) || 'Floor' });
+    }
+    return [...byTower.values()];
+  }, [floors, selectedProject, allTowers]);
+
+  const toggleFloor = (id: string) => setPickedFloorIds(prev => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  const toggleTower = (ids: string[]) => setPickedFloorIds(prev => {
+    const next = new Set(prev);
+    const allOn = ids.every(i => next.has(i));
+    ids.forEach(i => (allOn ? next.delete(i) : next.add(i)));
+    return next;
+  });
+
   const selectedFloorSummary = floors.find(f => f.floorId === selectedFloor) ?? null;
   const previousReports = useMemo(
     () => floors.filter(f => f.analyzed).sort((a, b) => (b.lastInspection ?? '').localeCompare(a.lastInspection ?? '')),
     [floors],
   );
   const reportsPage = useMemo(() => pageSlice(previousReports, reportsPageNo, REPORTS_PAGE_SIZE), [previousReports, reportsPageNo]);
+
+  /** One background job over every floor of the chosen tower (floors without photos, or without a tour, are skipped). */
+  const handleAnalyseTower = async (floorIds?: string[]) => {
+    if (!selectedProject || startingTower) return;
+    if (floorIds && floorIds.length === 0) { toast.info('Tick at least one floor or tower to analyse.'); return; }
+    if (!floorIds && !selectedTower) return;
+    setStartingTower(true);
+    const goToProject = () => navigate(`/construction-progress/project-analysis?project=${encodeURIComponent(selectedProject)}`);
+    try {
+      const res = await constructionProgressService.analyzeProject(
+        selectedProject,
+        floorIds ? { floorIds, source: analysisSource } : { towerId: selectedTower, source: analysisSource },
+      );
+      toast.success(
+        `Analysis started for ${res.floorsQueued} floor${res.floorsQueued === 1 ? '' : 's'}`
+        + (res.floorsSkippedNoPhotos ? ` (${res.floorsSkippedNoPhotos} skipped: no ${analysisSource === 'tours' ? 'published tour' : 'photos'}).` : '.'),
+      );
+      goToProject();
+    } catch (err: unknown) {
+      const e = err as { status?: number; response?: { status?: number; data?: { message?: string } }; message?: string };
+      const status = e?.status ?? e?.response?.status;
+      if (status === 409) {
+        toast.info('An analysis is already running for this project. Showing its progress.');
+        goToProject();
+      } else {
+        toast.error(e?.response?.data?.message || e?.message || 'Could not start the analysis.');
+      }
+    } finally {
+      setStartingTower(false);
+    }
+  };
 
   const handleConfirmDelete = async () => {
     if (!pendingDelete) return;
@@ -339,7 +414,7 @@ export default function ConstructionProgressOverviewPage() {
               icon={<FolderOpenRounded sx={{ fontSize: 14 }} />}
               label="Project"
               value={selectedProject}
-              onChange={v => { setSelectedProject(v); setSelectedTower(''); setSelectedFloor(''); }}
+              onChange={v => { setSelectedProject(v); setSelectedTower(''); setSelectedFloor(''); setPickedFloorIds(new Set()); }}
               options={projectOptions}
               placeholder="Choose a project"
             />
@@ -362,6 +437,91 @@ export default function ConstructionProgressOverviewPage() {
               placeholder={selectedTower ? 'Choose a floor' : 'Select a tower first'}
             />
           </Box>
+
+          {selectedProject && pickGroups.length > 0 && (
+            <Box
+              data-testid="floor-picker"
+              sx={{ p: 2.5, mb: 3, borderRadius: '14px', border: `1.5px solid ${P.border}`, backgroundColor: '#fff' }}
+            >
+              <Typography sx={{ fontSize: '0.875rem', fontWeight: 700, color: P.strong, mb: 0.5 }}>
+                Choose what to analyse
+              </Typography>
+              <Typography sx={{ fontSize: '0.75rem', color: P.muted, mb: 1.5 }}>
+                Tick towers or individual floors. Only the ticked floors are analysed.
+              </Typography>
+              {pickGroups.map(g => {
+                const ids = g.floors.map(f => f.id);
+                const on = ids.filter(i => pickedFloorIds.has(i)).length;
+                return (
+                  <Box key={g.id} sx={{ mb: 1 }}>
+                    <FormControlLabel
+                      label={<Typography sx={{ fontWeight: 700, fontSize: '0.875rem' }}>{g.name} ({on}/{ids.length})</Typography>}
+                      control={(
+                        <Checkbox
+                          size="small"
+                          checked={on === ids.length}
+                          indeterminate={on > 0 && on < ids.length}
+                          onChange={() => toggleTower(ids)}
+                          slotProps={{ input: { 'aria-label': `Select tower ${g.name}` } }}
+                        />
+                      )}
+                    />
+                    <Box sx={{ display: 'flex', flexWrap: 'wrap', columnGap: 2, ml: 3.5 }}>
+                      {g.floors.map(f => (
+                        <FormControlLabel
+                          key={f.id}
+                          label={<Typography sx={{ fontSize: '0.8125rem' }}>{f.label}</Typography>}
+                          control={(
+                            <Checkbox
+                              size="small"
+                              checked={pickedFloorIds.has(f.id)}
+                              onChange={() => toggleFloor(f.id)}
+                              slotProps={{ input: { 'aria-label': `Select floor ${f.label} in ${g.name}` } }}
+                            />
+                          )}
+                        />
+                      ))}
+                    </Box>
+                  </Box>
+                );
+              })}
+              <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', mt: 1.5 }}>
+                <AnalysisSourcePicker value={analysisSource} onChange={setAnalysisSource} disabled={startingTower} />
+                <Button
+                  variant="contained"
+                  disabled={startingTower || pickedFloorIds.size === 0}
+                  onClick={() => handleAnalyseTower([...pickedFloorIds])}
+                  data-testid="analyse-selected"
+                  sx={{ textTransform: 'none', fontWeight: 700, borderRadius: '10px', px: 2.5 }}
+                >
+                  {startingTower ? 'Starting…' : `Analyse selected (${pickedFloorIds.size} floor${pickedFloorIds.size === 1 ? '' : 's'})`}
+                </Button>
+              </Box>
+            </Box>
+          )}
+
+          {selectedProject && selectedTower && (
+            <Box
+              data-testid="tower-analysis"
+              sx={{
+                display: 'flex', gap: 2, flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between',
+                p: 2.5, mb: 3, borderRadius: '14px', border: `1.5px solid ${P.border}`, backgroundColor: '#fff',
+              }}
+            >
+              <Typography sx={{ fontSize: '0.8125rem', color: P.muted }}>
+                Or analyse every floor of the tower chosen above, using the source selected.
+              </Typography>
+              <Button
+                variant="outlined"
+                disabled={startingTower}
+                onClick={() => handleAnalyseTower()}
+                data-testid="analyse-all-floors"
+                sx={{ textTransform: 'none', fontWeight: 700, borderRadius: '10px', px: 2.5 }}
+              >
+                {startingTower ? 'Starting…' : 'Analyse all floors in this tower'}
+              </Button>
+            </Box>
+          )}
 
           {selectedFloorSummary ? (
             <FloorCard floor={selectedFloorSummary} onDelete={canDeleteReports ? setPendingDelete : undefined} />

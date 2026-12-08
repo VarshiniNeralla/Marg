@@ -57,6 +57,7 @@ def serialize_project_job(doc: dict[str, Any]) -> dict[str, Any]:
         # Set when the run covers one tower only; "" for a whole-project run.
         "towerId": doc.get("towerId", "") or "",
         "towerName": doc.get("towerName", "") or "",
+        "source": doc.get("source") or "captures",
         "state": doc.get("state", STATE_QUEUED),
         "createdAt": iso_utc(doc.get("createdAt")),
         "startedAt": iso_utc(doc.get("startedAt")),
@@ -83,6 +84,8 @@ class ConstructionProgressProjectJobService:
 
     async def start(
         self, *, org_id: str, project_id: str, analyzed_by: str | None, tower_id: str | None = None,
+        source: str = "captures",
+        floor_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         """Start one background job over the project's floors that have photos.
 
@@ -112,6 +115,25 @@ class ConstructionProgressProjectJobService:
             tower_name = str(in_tower[0].get("towerName") or "")
             with_photos = [f for f in with_photos if f.get("towerId") == tower_id]
             without_photos = [f for f in without_photos if f.get("towerId") == tower_id]
+        if floor_ids is not None:
+            # Only the ticked floors (a ticked tower is sent as all of its floors). Each must belong to this project.
+            known = {f["floorId"] for f in with_photos + without_photos}
+            wanted = set(floor_ids)
+            if not wanted <= known:
+                raise BadRequestException("One of the selected floors does not belong to this project")
+            with_photos = [f for f in with_photos if f["floorId"] in wanted]
+            without_photos = [f for f in without_photos if f["floorId"] in wanted]
+        source = "tours" if source == "tours" else "captures"
+        if source == "tours":
+            # Only floors that have a published virtual tour can be analysed from tours.
+            with_tours = await self._floors_with_published_tours(org_id, with_photos)
+            without_photos = without_photos + [f for f in with_photos if f["floorId"] not in with_tours]
+            with_photos = [f for f in with_photos if f["floorId"] in with_tours]
+            if not with_photos:
+                raise BadRequestException(
+                    "This tower has no floors with a published virtual tour to analyse" if tower_id
+                    else "This project has no floors with a published virtual tour to analyse"
+                )
         if not with_photos:
             raise BadRequestException(
                 "This tower has no floors with photos to analyse" if tower_id
@@ -128,6 +150,7 @@ class ConstructionProgressProjectJobService:
             "towerId": tower_id or "",
             "towerName": tower_name,
             "analyzedBy": analyzed_by,
+            "source": source,
             "state": STATE_QUEUED,
             "createdAt": now,
             "startedAt": None,
@@ -275,7 +298,9 @@ class ConstructionProgressProjectJobService:
                     "heartbeatAt": _utcnow(), "updatedAt": _utcnow(),
                 }},
             )
-            error = await self._analyse_one_floor(org_id, floor_id, job.get("analyzedBy"))
+            error = await self._analyse_one_floor(
+                org_id, floor_id, job.get("analyzedBy"), source=job.get("source") or "captures",
+            )
             if error is None:
                 update: dict[str, Any] = {"$inc": {"floorsDone": 1}, "$push": {"doneFloorIds": floor_id}}
             else:
@@ -289,11 +314,25 @@ class ConstructionProgressProjectJobService:
             update.setdefault("$set", {}).update({"heartbeatAt": _utcnow(), "updatedAt": _utcnow()})
             await self._db[COLLECTION_PROJECT_JOBS].update_one({"_id": job_id}, update)
 
-    async def _analyse_one_floor(self, org_id: str, floor_id: str, analyzed_by: str | None) -> str | None:
+    async def _floors_with_published_tours(self, org_id: str, floors: list[dict[str, Any]]) -> set[str]:
+        """Ids of the given floors that have at least one published tour with a photo."""
+        from app.services.construction_progress_service import ConstructionProgressService
+
+        service = ConstructionProgressService(self._db)
+        found: set[str] = set()
+        for f in floors:
+            if await service.tour_capture_ids(org_id, f["floorId"]):
+                found.add(f["floorId"])
+        return found
+
+    async def _analyse_one_floor(
+        self, org_id: str, floor_id: str, analyzed_by: str | None, source: str = "captures",
+    ) -> str | None:
         """Analyse one floor through the single-floor job machinery. Returns an error message, or None on success."""
         try:
             floor_job = await self._floor_jobs.start_analyze(
                 org_id=org_id, floor_id=floor_id, analyzed_by=analyzed_by, background=False, dispatch=False,
+                source=source,
             )
             await self._floor_jobs.run_job(floor_job["jobId"])  # no-op when someone else already runs it
             deadline = _utcnow() + _FLOOR_WAIT_LIMIT
