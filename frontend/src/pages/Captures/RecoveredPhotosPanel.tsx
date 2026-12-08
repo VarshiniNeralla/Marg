@@ -1,10 +1,72 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Pagination, TextField, Typography } from '@mui/material';
 import { colors } from '@theme/tokens';
 import { useWorkflowStore } from '@store/workflowStore';
 import { workflowApiService, type RecoveredPhoto } from '@/services/workflowApiService';
 import { resolveMediaUrl } from '@/config/env';
 import { formatTowerLabel } from '@/utils/pinLabels';
+import { DEFAULT_PANO_ORIENTATION, type PanoramaSource } from '@/utils/panoramaSource';
+import { PanoramaView, useNearViewport } from '@/components/ConstructionProgress/EvidencePanoramaCard';
+
+/**
+ * The small preview file of many saved photos is missing on the server (404) while the full image is there.
+ * Try the preview, then the stitched panorama, then the original, and only then say the file is not available.
+ */
+export function photoCandidates(p: Pick<RecoveredPhoto, 'thumbnailUrl' | 'panoramaUrl' | 'originalUrl'>): string[] {
+  const out: string[] = [];
+  for (const raw of [p.thumbnailUrl, p.panoramaUrl, p.originalUrl]) {
+    const u = resolveMediaUrl(raw);
+    if (u && !out.includes(u)) out.push(u);
+  }
+  return out;
+}
+
+function PhotoImage({ photo }: { photo: RecoveredPhoto }) {
+  const urls = useMemo(() => photoCandidates(photo), [photo]);
+  const [i, setI] = useState(0);
+  if (i >= urls.length) {
+    return (
+      <Box sx={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', p: 1, textAlign: 'center' }}>
+        <Typography sx={{ fontSize: '0.6875rem', color: colors.textMuted }}>Image file not available</Typography>
+      </Box>
+    );
+  }
+  return (
+    <img
+      key={urls[i]}
+      src={urls[i]}
+      alt={photo.filename ?? 'Unassigned photo'}
+      loading="lazy"
+      onError={() => setI(n => n + 1)}
+      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+    />
+  );
+}
+
+/** The 360 source of a saved photo: the stitched panorama when there is one, else the original file. */
+export function photoPanoSource(p: Pick<RecoveredPhoto, 'panoramaUrl' | 'originalUrl'>): PanoramaSource {
+  const url = resolveMediaUrl(p.panoramaUrl || p.originalUrl);
+  return { url, stitched: !!p.panoramaUrl, orientation: DEFAULT_PANO_ORIENTATION };
+}
+
+/** A draggable 360 tile (same viewer as the gallery cards) over a flat preview, with an Enlarge button. */
+function PhotoTile({ photo, onEnlarge }: { photo: RecoveredPhoto; onEnlarge: () => void }) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const near = useNearViewport(hostRef);
+  const source = useMemo(() => photoPanoSource(photo), [photo]);
+  return (
+    <Box ref={hostRef} data-testid="recovered-photo-tile"sx={{ position: 'relative', aspectRatio: '4 / 3', borderRadius: { xs: '10px', sm: '14px' }, overflow: 'hidden', background: '#e5e7eb', boxShadow: '0 1px 3px rgba(15,23,42,0.08)' }}>
+      <Box sx={{ position: 'absolute', inset: 0 }}><PhotoImage photo={photo} /></Box>
+      {source.url && near && <PanoramaView source={source} mounted showHint={false} />}
+      <Button
+        size="small" onClick={onEnlarge} aria-label="Enlarge photo"
+        sx={{ position: 'absolute', bottom: 8, right: 8, zIndex: 4, minWidth: 0, px: 1, py: 0.25, fontSize: '0.6875rem', fontWeight: 600, color: '#fff', backgroundColor: 'rgba(0,0,0,0.55)', '&:hover': { backgroundColor: 'rgba(0,0,0,0.75)' } }}
+      >
+        Enlarge
+      </Button>
+    </Box>
+  );
+}
 
 /** How many photos are waiting to be placed. Used for the "Unassigned photos" entry in the tower menu. */
 export function useRecoveredCount(enabled: boolean) {
@@ -45,6 +107,7 @@ export default function RecoveredPhotosView({
   const [message, setMessage] = useState<string | null>(null);
   const [scan, setScan] = useState<number | null>(null);
   const [target, setTarget] = useState<RecoveredPhoto | null>(null);
+  const [viewing, setViewing] = useState<RecoveredPhoto | null>(null);
   const [dlgProject, setDlgProject] = useState('');
   const [towerId, setTowerId] = useState('');
   const [floorId, setFloorId] = useState('');
@@ -185,12 +248,9 @@ export default function RecoveredPhotosView({
       ) : (
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0,1fr))', sm: 'repeat(3, minmax(0,1fr))', md: 'repeat(4, minmax(0,1fr))' }, gap: { xs: 1.25, sm: 2 } }}>
           {items.map(p => {
-            const src = resolveMediaUrl(p.thumbnailUrl || p.panoramaUrl || p.originalUrl);
             return (
               <Box key={p.id} sx={{ minWidth: 0 }}>
-                <Box sx={{ aspectRatio: '4 / 3', borderRadius: { xs: '10px', sm: '14px' }, overflow: 'hidden', background: '#e5e7eb', boxShadow: '0 1px 3px rgba(15,23,42,0.08)' }}>
-                  {src && <img src={src} alt={p.filename ?? 'Unassigned photo'} loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />}
-                </Box>
+                <PhotoTile photo={p} onEnlarge={() => setViewing(p)} />
                 <Typography noWrap sx={{ fontSize: '0.75rem', fontWeight: 600, color: colors.textStrong, mt: 0.75 }}>
                   {p.cameraTimeLocal || p.uploadedAt || p.filename}
                 </Typography>
@@ -221,6 +281,20 @@ export default function RecoveredPhotosView({
           />
         </Box>
       )}
+
+      <Dialog open={!!viewing} onClose={() => setViewing(null)} fullWidth maxWidth="lg">
+        <DialogTitle sx={{ fontSize: '0.9375rem' }}>{viewing?.cameraTimeLocal || viewing?.filename}</DialogTitle>
+        <DialogContent>
+          <Box sx={{ position: 'relative', width: '100%', height: { xs: '55vh', md: '70vh' }, borderRadius: '12px', overflow: 'hidden', background: '#111827' }}>
+            {viewing && <PanoramaView source={photoPanoSource(viewing)} mounted />}
+          </Box>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setViewing(null)}>Close</Button>
+          <Button color="inherit" disabled={busy} onClick={() => { const p = viewing; setViewing(null); if (p) void hide(p); }}>Hide</Button>
+          <Button variant="contained" onClick={() => { const p = viewing; setViewing(null); if (p) openAssign(p); }}>Assign</Button>
+        </DialogActions>
+      </Dialog>
 
       <Dialog open={!!target} onClose={() => setTarget(null)} fullWidth maxWidth="xs">
         <DialogTitle>Add photo to a capture point</DialogTitle>
