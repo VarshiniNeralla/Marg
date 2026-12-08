@@ -21,7 +21,7 @@ import {
 } from '@/utils/captureGallery';
 import { filterOwnCaptures, ownCaptureIdSet, pinCaptureIdsForUser } from '@/utils/captureOwnership';
 import { reconcileStitchedCaptureMedia } from '@/store/fileUploadQueue';
-import RecoveredPhotosPanel from './RecoveredPhotosPanel';
+import RecoveredPhotosView, { useRecoveredCount } from './RecoveredPhotosPanel';
 
 // Capture gallery — project-wise selection, calm minimal cards.
 
@@ -386,7 +386,8 @@ export default function CapturesPage() {
   const [floorMenuAnchor, setFloorMenuAnchor] = useState<null | HTMLElement>(null);
   const towerPillRef = useRef<HTMLDivElement>(null);
   const [floorMenuWidth, setFloorMenuWidth] = useState<number | undefined>();
-  const handleProjectSelect = (id: string) => { 
+  const handleProjectSelect = (id: string) => {
+    setShowUnassigned(false);
     setProjectId(id);
     setTowerId(id === 'all' ? '' : 'all');
     setFloorId(id === 'all' ? '' : 'all');
@@ -395,7 +396,12 @@ export default function CapturesPage() {
     sessionStorage.setItem(`captures_towerId_${sessionUserKey}`, id === 'all' ? '' : 'all');
     sessionStorage.setItem(`captures_floorId_${sessionUserKey}`, id === 'all' ? '' : 'all');
   };
-  const handleTowerSelect = (id: string) => { 
+  // Admins and managers can open the photos that are saved but not on any capture point (a view, not a tower).
+  const canSeeUnassigned = !isEngineerView && (user?.role === 'admin' || user?.role === 'super_admin' || user?.role === 'manager');
+  const { total: unassignedTotal, reload: reloadUnassigned } = useRecoveredCount(canSeeUnassigned);
+  const [showUnassigned, setShowUnassigned] = useState(false);
+  const handleTowerSelect = (id: string) => {
+    setShowUnassigned(false);
     setTowerId(id); setFloorId('all'); setTowerMenuAnchor(null); 
     sessionStorage.setItem(`captures_towerId_${sessionUserKey}`, id);
     sessionStorage.setItem(`captures_floorId_${sessionUserKey}`, 'all');
@@ -430,7 +436,7 @@ export default function CapturesPage() {
 
   const isSelectionComplete = Boolean(projectId);
   const showTowerFilter = Boolean(projectId && projectId !== 'all');
-  const showFloorFilter = showTowerFilter && Boolean(towerId);
+  const showFloorFilter = showTowerFilter && Boolean(towerId) && !showUnassigned;
   const filterCount = 1 + (showTowerFilter ? 1 : 0) + (showFloorFilter ? 1 : 0);
   const toolbarLayout = locationFilterToolbarSx(filterCount);
 
@@ -478,10 +484,6 @@ export default function CapturesPage() {
         </Typography>
       </Box>
 
-      {!isEngineerView && (user?.role === 'admin' || user?.role === 'super_admin' || user?.role === 'manager') && (
-        <RecoveredPhotosPanel isAdmin={user?.role !== 'manager'} />
-      )}
-
       {/* ── Toolbar ───────────────────────────────────────────────────────── */}
       <Box sx={toolbarLayout.row}>
         <Box sx={toolbarLayout.group}>
@@ -523,7 +525,7 @@ export default function CapturesPage() {
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, overflow: 'hidden' }}>
               <BusinessRounded sx={{ fontSize: 18, color: P.subtle }} />
               <Typography sx={{ fontSize: '0.8125rem', fontWeight: 600, color: P.strong, letterSpacing: '-0.01em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {selectedTower ? selectedTower.name : (towerId === 'all' ? 'All towers' : 'Select a tower')}
+                {showUnassigned ? 'Unassigned photos' : selectedTower ? selectedTower.name : (towerId === 'all' ? 'All towers' : 'Select a tower')}
               </Typography>
             </Box>
             <KeyboardArrowDownRounded sx={{ fontSize: 16, color: P.muted, transform: towerMenuAnchor ? 'rotate(180deg)' : 'none', transition: T }} />
@@ -692,6 +694,21 @@ export default function CapturesPage() {
             </MenuItem>
           );
         })}
+        {canSeeUnassigned && (unassignedTotal > 0 || showUnassigned) && (
+          <MenuItem
+            onClick={() => { setShowUnassigned(true); setTowerMenuAnchor(null); }}
+            sx={{ borderRadius: '10px', py: 1, px: 1, gap: 1.25, mt: 0.5, borderTop: `1px solid ${colors.borderLight}`, '&:hover': { backgroundColor: colors.bg }, backgroundColor: showUnassigned ? colors.primarySoft : 'transparent' }}
+          >
+            <CameraAltRounded sx={{ fontSize: 18, color: showUnassigned ? colors.primary : colors.textMuted }} />
+            <Typography sx={{ flex: 1, fontSize: '0.875rem', fontWeight: showUnassigned ? 700 : 500, color: showUnassigned ? colors.primary : colors.textStrong, letterSpacing: '-0.01em' }}>
+              Unassigned photos
+            </Typography>
+            <Box sx={{ px: 0.875, py: 0.125, borderRadius: '999px', fontSize: '0.6875rem', fontWeight: 700, backgroundColor: colors.bgDeep, color: colors.textMuted }}>
+              {unassignedTotal}
+            </Box>
+            {showUnassigned && <CheckRounded sx={{ fontSize: 17, color: colors.primary }} />}
+          </MenuItem>
+        )}
       </Menu>
 
       {/* Floor menu */}
@@ -727,7 +744,15 @@ export default function CapturesPage() {
       </Menu>
 
       {/* ── Empty state ───────────────────────────────────────────────────── */}
-      {!isSelectionComplete ? (
+      {showUnassigned && canSeeUnassigned ? (
+        <RecoveredPhotosView
+          isAdmin={user?.role === 'admin' || user?.role === 'super_admin'}
+          projectId={projectId}
+          pageSize={itemsPerPage}
+          isMobile={isMobile}
+          onChanged={() => { void reloadUnassigned(); }}
+        />
+      ) : !isSelectionComplete ? (
         <Box sx={{ py: 8, textAlign: 'center', border: `1.5px dashed ${P.border}`, borderRadius: '18px', backgroundColor: P.white }}>
           <LayersRounded sx={{ fontSize: 44, color: P.subtle, mb: 1.5 }} />
           <Typography sx={{ fontSize: '1rem', fontWeight: 700, color: P.strong, mb: 0.5 }}>Select a project to begin</Typography>
