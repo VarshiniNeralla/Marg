@@ -20,7 +20,41 @@ async function getData<T>(request: Promise<{ data: ApiResponse<T> }>): Promise<T
   return data.data as T;
 }
 
+export interface RecoveredPhoto {
+  id: string;
+  filename?: string | null;
+  cameraTimeLocal?: string | null;
+  uploadedAt?: string | null;
+  status?: string;
+  captureId?: string | null;
+  originalUrl?: string | null;
+  panoramaUrl?: string | null;
+  thumbnailUrl?: string | null;
+}
+
+export interface RecoveredImportResult {
+  found?: number;
+  imported?: number;
+  dryRun?: boolean;
+}
+
 export const workflowApiService = {
+  async listRecoveredPhotos(skip = 0, limit = 60): Promise<{ items: RecoveredPhoto[]; total: number }> {
+    return getData(apiClient.get('/recovered-photos', { params: { status: 'unassigned', skip, limit } }));
+  },
+
+  async importRecoveredPhotos(apply: boolean): Promise<RecoveredImportResult> {
+    return getData(apiClient.post('/recovered-photos/import', null, { params: { apply } }));
+  },
+
+  async assignRecoveredPhoto(photoId: string, pinId: string): Promise<{ captureId?: string }> {
+    return getData(apiClient.post(`/recovered-photos/${encodeURIComponent(photoId)}/assign`, { pinId }));
+  },
+
+  async dismissRecoveredPhoto(photoId: string): Promise<void> {
+    await apiClient.post(`/recovered-photos/${encodeURIComponent(photoId)}/dismiss`);
+  },
+
   async snapshot(): Promise<Partial<WorkflowDataState>> {
     return getData<Snapshot>(apiClient.get('/workflow/snapshot'));
   },

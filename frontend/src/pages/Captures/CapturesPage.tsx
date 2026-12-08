@@ -21,6 +21,7 @@ import {
 } from '@/utils/captureGallery';
 import { filterOwnCaptures, ownCaptureIdSet, pinCaptureIdsForUser } from '@/utils/captureOwnership';
 import { reconcileStitchedCaptureMedia } from '@/store/fileUploadQueue';
+import RecoveredPhotosPanel from './RecoveredPhotosPanel';
 
 // Capture gallery — project-wise selection, calm minimal cards.
 
@@ -476,6 +477,10 @@ export default function CapturesPage() {
           {galleryCaptures.length} captures · {PROJECTS_WITH_CAPTURES.length} projects · {pendingCount} pending review
         </Typography>
       </Box>
+
+      {!isEngineerView && (user?.role === 'admin' || user?.role === 'super_admin' || user?.role === 'manager') && (
+        <RecoveredPhotosPanel isAdmin={user?.role !== 'manager'} />
+      )}
 
       {/* ── Toolbar ───────────────────────────────────────────────────────── */}
       <Box sx={toolbarLayout.row}>
