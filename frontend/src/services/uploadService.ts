@@ -226,7 +226,14 @@ async function uploadMediaFiles(
   const form = new FormData();
   files.forEach(file => form.append('files', file));
 
+  // The default 180 s limit is too short for a ~13 MB photo on a weak mobile signal: it timed out at the same point
+  // every time and the identical upload was retried forever. Allow time in proportion to the size (about 30 KB/s
+  // minimum), between 3 and 15 minutes.
+  const totalBytes = files.reduce((n, f) => n + f.size, 0);
+  const timeout = Math.min(15 * 60_000, Math.max(180_000, Math.ceil(totalBytes / 30_000) * 1000));
+
   const { data } = await apiClient.post<ApiResponse<UploadCaptureFilesResponse>>(endpoint, form, {
+    timeout,
     params,
     // Let the browser set multipart boundary; clearing apiClient's JSON default.
     headers: { 'Content-Type': undefined as unknown as string },

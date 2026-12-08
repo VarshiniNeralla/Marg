@@ -31,6 +31,7 @@ import { Network } from '@capacitor/network';
 import { friendlyUploadMessage } from '@/utils/friendlyErrors';
 import { useAuthStore } from './authStore';
 import { useWorkflowStore } from './workflowStore';
+import { setUploadKeepAlive } from '@/plugins/uploadKeepAlive';
 import { uploadCaptureFiles, getCaptureStitchJob, retryCaptureStitchJob, reconcileFingerprints, type UploadedFileResponse } from '@/services/uploadService';
 import { captureAwaitingPanorama, captureStitchJobId } from '@/utils/captureMedia';
 import { setPendingUploadPins, removePendingUploadPin, addPendingUploadPin } from './pendingUploadRegistry';
@@ -1011,6 +1012,20 @@ async function repairQueuedCopiesOnce(): Promise<void> {
   if (changed) await persist();
 }
 
+/**
+ * While any of this person's photos still has work to do (uploading, stitching on the server, or waiting to send),
+ * keep the phone awake enough to finish, so a blank screen never stops an upload. Photos held for "Upload now" and
+ * failed photos do not count: nothing is running for them.
+ */
+function syncKeepAlive(): void {
+  const busy = queue.some(e =>
+    isMine(e)
+    && e.status !== 'failed'
+    && !(isPhotoHeld(e.pinId) && !e.stitchJobId && !e.uploadedFiles?.length),
+  );
+  void setUploadKeepAlive(busy);
+}
+
 async function flush(): Promise<void> {
   // Coalesce overlapping flush() calls (reconnect + focus + poll) into one
   // follow-up pass instead of starting parallel pin chains.
@@ -1033,7 +1048,7 @@ async function flushOnce(): Promise<void> {
   await load();
   await repairQueuedCopies();
   if (healOrphanedUploading()) await persist();
-  if (!queue.length) return;
+  if (!queue.length) { syncKeepAlive(); return; }
   if (!useAuthStore.getState().isAuthenticated) {
     // Not signed in YET (e.g. this flush ran mid-token-refresh, or before
     // WorkflowApiBootstrap's post-login flush had a chance to fire). Unlike
@@ -1261,6 +1276,7 @@ async function flushOnce(): Promise<void> {
     }
   }
 
+  syncKeepAlive();
   if (!queue.length) {
     stopPolling();
     hadBacklog = false;

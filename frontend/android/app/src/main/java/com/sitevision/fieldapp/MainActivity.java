@@ -24,6 +24,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(Insta360CameraPlugin.class);
+        registerPlugin(UploadKeepAlivePlugin.class);
         super.onCreate(savedInstanceState);
 
         this.bridge.getWebView().setWebChromeClient(new WebChromeClient() {
