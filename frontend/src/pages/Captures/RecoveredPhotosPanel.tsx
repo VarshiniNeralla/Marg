@@ -6,6 +6,41 @@ import { workflowApiService, type RecoveredPhoto } from '@/services/workflowApiS
 import { resolveMediaUrl } from '@/config/env';
 import { formatTowerLabel } from '@/utils/pinLabels';
 
+/**
+ * The small preview file of many saved photos is missing on the server (404) while the full image is there.
+ * Try the preview, then the stitched panorama, then the original, and only then say the file is not available.
+ */
+export function photoCandidates(p: Pick<RecoveredPhoto, 'thumbnailUrl' | 'panoramaUrl' | 'originalUrl'>): string[] {
+  const out: string[] = [];
+  for (const raw of [p.thumbnailUrl, p.panoramaUrl, p.originalUrl]) {
+    const u = resolveMediaUrl(raw);
+    if (u && !out.includes(u)) out.push(u);
+  }
+  return out;
+}
+
+function PhotoImage({ photo }: { photo: RecoveredPhoto }) {
+  const urls = useMemo(() => photoCandidates(photo), [photo]);
+  const [i, setI] = useState(0);
+  if (i >= urls.length) {
+    return (
+      <Box sx={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', p: 1, textAlign: 'center' }}>
+        <Typography sx={{ fontSize: '0.6875rem', color: colors.textMuted }}>Image file not available</Typography>
+      </Box>
+    );
+  }
+  return (
+    <img
+      key={urls[i]}
+      src={urls[i]}
+      alt={photo.filename ?? 'Unassigned photo'}
+      loading="lazy"
+      onError={() => setI(n => n + 1)}
+      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+    />
+  );
+}
+
 /** How many photos are waiting to be placed. Used for the "Unassigned photos" entry in the tower menu. */
 export function useRecoveredCount(enabled: boolean) {
   const [total, setTotal] = useState(0);
@@ -185,11 +220,10 @@ export default function RecoveredPhotosView({
       ) : (
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0,1fr))', sm: 'repeat(3, minmax(0,1fr))', md: 'repeat(4, minmax(0,1fr))' }, gap: { xs: 1.25, sm: 2 } }}>
           {items.map(p => {
-            const src = resolveMediaUrl(p.thumbnailUrl || p.panoramaUrl || p.originalUrl);
             return (
               <Box key={p.id} sx={{ minWidth: 0 }}>
                 <Box sx={{ aspectRatio: '4 / 3', borderRadius: { xs: '10px', sm: '14px' }, overflow: 'hidden', background: '#e5e7eb', boxShadow: '0 1px 3px rgba(15,23,42,0.08)' }}>
-                  {src && <img src={src} alt={p.filename ?? 'Unassigned photo'} loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />}
+                  <PhotoImage photo={p} />
                 </Box>
                 <Typography noWrap sx={{ fontSize: '0.75rem', fontWeight: 600, color: colors.textStrong, mt: 0.75 }}>
                   {p.cameraTimeLocal || p.uploadedAt || p.filename}
