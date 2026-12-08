@@ -12,7 +12,7 @@ import { statusConfig } from '@/data/mockData';
 import type { MockTour } from '@/data/mockData';
 import ConfirmDialog from '@shared/components/ConfirmDialog/ConfirmDialog';
 import { useWorkflowStore } from '@store/workflowStore';
-import { useAuthStore, getRoleLandingPath } from '@store/authStore';
+import { useAuthStore, getRoleLandingPath, isAdmin } from '@store/authStore';
 import { can } from '@/utils/permissions';
 import { useFavoriteToursStore, EMPTY_FAVORITES } from '@store/favoriteToursStore';
 import { buildFloorOptions, floorSelectionLabel, floorsWithCaptures, locationFilterMenuPaperSx, locationFilterToolbarSx, type FloorOption } from '@/utils/locationFilters';
@@ -680,7 +680,7 @@ export default function ToursPage() {
               key={tour.id}
               tour={tour}
               thumbUrl={resolveTourThumbnailUrl(tour as typeof tour & Record<string, unknown>, allCaptures)}
-              ownership={tourCaptureOwnership(tour, capturesById)}
+              ownership={isAdmin(user) ? tourCaptureOwnership(tour, capturesById) : undefined}
               showProjectName={showProjectName}
               compact={isMobile}
               isFavorite={favoriteIds.has(tour.id)}

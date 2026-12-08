@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Box, Typography, CircularProgress, Select, MenuItem, IconButton, Modal, Button, Pagination, Checkbox, FormControlLabel } from '@mui/material';
+import { Box, Typography, CircularProgress, Select, MenuItem, IconButton, Modal, Button, Pagination } from '@mui/material';
 import { InsightsRounded, ChevronRightRounded, HourglassEmptyRounded, FolderOpenRounded, BusinessRounded, LayersRounded, DeleteOutlineRounded } from '@mui/icons-material';
 import { Link, useNavigate } from 'react-router-dom';
+import FloorPicker from './FloorPicker';
 import AnalysisSourcePicker from '@/features/analysisSource/AnalysisSourcePicker';
 import { DEFAULT_ANALYSIS_SOURCE, type AnalysisSource } from '@/utils/analysisSource';
 import { colors, motion } from '@theme/tokens';
@@ -297,7 +298,7 @@ export default function ConstructionProgressOverviewPage() {
         g = { id: f.towerId, name: allTowers.find(t => t.id === f.towerId)?.name ?? 'Tower', floors: [] };
         byTower.set(f.towerId, g);
       }
-      g.floors.push({ id: f.floorId, label: floorHeading(f) || 'Floor' });
+      g.floors.push({ id: f.floorId, label: f.floorName || 'Floor' });
     }
     return [...byTower.values()];
   }, [floors, selectedProject, allTowers]);
@@ -449,42 +450,13 @@ export default function ConstructionProgressOverviewPage() {
               <Typography sx={{ fontSize: '0.75rem', color: P.muted, mb: 1.5 }}>
                 Tick towers or individual floors. Only the ticked floors are analysed.
               </Typography>
-              {pickGroups.map(g => {
-                const ids = g.floors.map(f => f.id);
-                const on = ids.filter(i => pickedFloorIds.has(i)).length;
-                return (
-                  <Box key={g.id} sx={{ mb: 1 }}>
-                    <FormControlLabel
-                      label={<Typography sx={{ fontWeight: 700, fontSize: '0.875rem' }}>{g.name} ({on}/{ids.length})</Typography>}
-                      control={(
-                        <Checkbox
-                          size="small"
-                          checked={on === ids.length}
-                          indeterminate={on > 0 && on < ids.length}
-                          onChange={() => toggleTower(ids)}
-                          slotProps={{ input: { 'aria-label': `Select tower ${g.name}` } }}
-                        />
-                      )}
-                    />
-                    <Box sx={{ display: 'flex', flexWrap: 'wrap', columnGap: 2, ml: 3.5 }}>
-                      {g.floors.map(f => (
-                        <FormControlLabel
-                          key={f.id}
-                          label={<Typography sx={{ fontSize: '0.8125rem' }}>{f.label}</Typography>}
-                          control={(
-                            <Checkbox
-                              size="small"
-                              checked={pickedFloorIds.has(f.id)}
-                              onChange={() => toggleFloor(f.id)}
-                              slotProps={{ input: { 'aria-label': `Select floor ${f.label} in ${g.name}` } }}
-                            />
-                          )}
-                        />
-                      ))}
-                    </Box>
-                  </Box>
-                );
-              })}
+              <FloorPicker
+                groups={pickGroups}
+                picked={pickedFloorIds}
+                onToggleFloor={toggleFloor}
+                onToggleTower={toggleTower}
+                onSetPicked={ids => setPickedFloorIds(new Set(ids))}
+              />
               <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', mt: 1.5 }}>
                 <AnalysisSourcePicker value={analysisSource} onChange={setAnalysisSource} disabled={startingTower} />
                 <Button

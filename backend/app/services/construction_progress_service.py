@@ -746,17 +746,16 @@ class ConstructionProgressService:
 
         tour_steps: dict[str, dict[str, Any]] = {}
         if source == "tours":
-            # Every photo published in the floor's tours is analysed, even when its pin link was lost: the tour
-            # stop names the pin. (Photos that belong to another floor are still refused further down.)
+            # Every photo published in the floor's tours is analysed. The tour is the source of truth, so a stop
+            # counts even when its pin link was lost or the capture is filed under another floor in the gallery
+            # (old capture-id collision). The stop names the pin; with no pin the photo gets the fallback location.
             tour_steps = await self.tour_steps(org_id, floor_id, floor_plan_id)
             pins_by_id = {str(p.get("_id") or p.get("id")): p for p in pins}
             for cid, step in tour_steps.items():
-                if cid in pin_by_capture:
-                    continue
                 pin = pins_by_id.get(str(step.get("pinId") or ""))
                 if pin:
-                    pin_by_capture[cid] = pin
-                    capture_ids.append(cid)
+                    pin_by_capture[cid] = pin  # the tour's own pin wins over a stale link elsewhere
+                capture_ids.append(cid)
 
         if not capture_ids:
             return []
@@ -794,7 +793,7 @@ class ConstructionProgressService:
             # seed/demo data) would silently pull a DIFFERENT floor's photo
             # into this floor's analysis — evidence for one floor showing up
             # under another floor's activities.
-            if pin:
+            if pin and not (source == "tours" and cap_id in tour_steps):
                 pin_floor = str(pin.get("floorId") or "")
                 cap_room = str(cap.get("roomId") or cap.get("room_id") or "")
                 if pin_floor and cap_room and not cap_room.startswith(pin_floor):
@@ -854,6 +853,25 @@ class ConstructionProgressService:
         if source == "tours":
             # Only the photos that are stops in a published tour of this floor.
             refs = [r for r in refs if r.capture_id in tour_steps]
+            # A published stop whose capture record is gone is still a real photo: use the tour's own image.
+            have = {r.capture_id for r in refs}
+            for cid, step in tour_steps.items():
+                url = str(step.get("panoramaUrl") or "")
+                if cid in have or not url:
+                    continue
+                pin = pins_by_id.get(str(step.get("pinId") or "")) or {}
+                flat_name, room_name = _FALLBACK_LOCATION
+                picked = pick_location_from_pin(pin) if pin else None
+                if picked:
+                    flat_name, room_name = picked
+                refs.append(CaptureRef(
+                    capture_id=cid,
+                    pin_id=str(pin.get("_id") or pin.get("id") or ""),
+                    room_name=room_name,
+                    flat_name=flat_name,
+                    captured_at=None,
+                    image_url=url,
+                ))
         return refs
 
     async def _get_room_heatmap(
