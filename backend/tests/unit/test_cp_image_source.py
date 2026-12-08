@@ -98,7 +98,7 @@ async def test_a_tower_with_no_tours_is_refused_for_the_tour_choice(db, monkeypa
 
 @pytest.mark.asyncio
 async def test_a_tour_photo_whose_pin_link_was_lost_is_still_analysed(db):
-    """Every photo published in the tour counts, even when the pin no longer lists it; a photo of another floor does not."""
+    """Every photo published in the tour counts, even when the pin no longer lists it or the gallery files it under another floor."""
     await _world(db)
     await db["capture_pins"].update_one({"_id": "pin-f1"}, {"$set": {"captureIds": [], "roomId": "f1-room"}})
     await db["captures"].update_one({"_id": "cap-f1"}, {"$set": {"roomId": "f1-room", "processedPanoramaUrl": "/media/a.jpg"}})
@@ -112,7 +112,11 @@ async def test_a_tour_photo_whose_pin_link_was_lost_is_still_analysed(db):
     })
     svc = ConstructionProgressService(db)
     refs = await svc._get_capture_refs(ORG, "f1", "", source="tours")
-    assert [r.capture_id for r in refs] == ["cap-f1"]
+    assert sorted(r.capture_id for r in refs) == ["cap-f1", "cap-other"]
+    # a stop whose capture record is gone is still analysed from the tour's own image
+    await db["tours"].update_one({"_id": "t1"}, {"$push": {"steps": {"pinId": "pin-f1", "captureId": "cap-gone", "panoramaUrl": "/media/g.jpg"}}})
+    refs = await svc._get_capture_refs(ORG, "f1", "", source="tours")
+    assert sorted(r.capture_id for r in refs) == ["cap-f1", "cap-gone", "cap-other"]
     # the capture gallery choice is unchanged: it follows the pin's own list (now empty) plus the room's photos
     gallery = await svc._get_capture_refs(ORG, "f1", "", source="captures")
     assert "cap-other" not in [r.capture_id for r in gallery]
