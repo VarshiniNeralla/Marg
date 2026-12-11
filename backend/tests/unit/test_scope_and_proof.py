@@ -131,18 +131,18 @@ def test_prompt_asks_for_present_and_version_is_bumped():
 
 # -- core lists / frozen ids -----------------------------------------------------------------------------------
 
-def test_core_lists_are_sixteen_flat_and_five_common():
-    assert len(CORE_FLAT_ACTIVITIES) == 16 and len(CORE_COMMON_ACTIVITIES) == 5 and len(CORE_ACTIVITIES) == 21
+def test_core_lists_are_fourteen_flat_and_four_common():
+    assert len(CORE_FLAT_ACTIVITIES) == 14 and len(CORE_COMMON_ACTIVITIES) == 4 and len(CORE_ACTIVITIES) == 18
     assert FROZEN_CORE_FLAT_IDS == (
-        "flat.floor_screed_1", "flat.core_service_lines", "flat.core_punning", "flat.gypsum_41",
+        "flat.floor_screed_1", "flat.core_service_lines", "flat.core_punning",
         "flat.waterproofing_8", "flat.toilet_utility_balcony_flooring_14", "flat.toilet_utility_dado_15",
         "flat.vitrified_flooring_16", "flat.internal_door_frames_18", "flat.core_door_shutters_temporary",
-        "flat.windows_43", "flat.railing_42", "flat.false_ceiling_boxing_24", "flat.electrical_wiring_23",
+        "flat.windows_43", "flat.railing_42", "flat.electrical_wiring_23",
         "flat.putty_39", "flat.paint_40",
     )
     assert FROZEN_CORE_COMMON_IDS == (
         "common.mep_works_fire_fighting_electrical_0", "common.wall_punning_works_1",
-        "common.false_ceiling_works_2", "common.putty_10", "common.paint_11",
+        "common.putty_10", "common.paint_11",
     )
 
 

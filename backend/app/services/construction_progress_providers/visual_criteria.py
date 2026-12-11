@@ -30,7 +30,7 @@ VISUAL_CRITERIA: dict[str, str] = {
         "slab with rebar stubs, debris, ponding = 0-10. Screed rails/strips with patches laid = "
         "20-60. Continuous flat grey screed, no exposed slab = 90-100. Tiles, marble or any "
         "laid finish on top = screed is DONE (hidden beneath) - do not mark 0. Wet/dark floor "
-        "that is clearly waterproofing coating is NOT screed evidence by itself."
+        "PROJECT RULE: floor tiling completed or in progress, tiles being laid, or a BLUE PROTECTIVE SHEET covering the floor all mean the screed is completed (100). A wet/dark floor that is clearly waterproofing coating is NOT screed evidence by itself."
     ),
     "flat.ceiling_punning_2": (
         "DRAFT (v4.3). Score ceiling SURFACE punning only. Do NOT reduce for wires, "
@@ -41,11 +41,11 @@ VISUAL_CRITERIA: dict[str, str] = {
     "flat.mep_ceiling_services_plumbing_fire_gas_3": (
         "v4.5 core (Service Lines - ceiling part). Score pipes/ducts run along the ceiling "
         "zone: PVC/GI drain and water lines, fire-fighting sprinkler lines, gas line, "
-        "clamped to the slab or hangers. Pipes only lying on the floor or stacked = 0. "
+        "clamped to the slab or hangers. Pipes only stacked loose as material = 0. "
         "Short stubs/sleeves only = 10-25; some routes fixed but obvious gaps = 40-70; "
-        "full runs clamped and aligned across the room = 85-100. Electrical conduit and "
-        "wiring belong to Electrical Wiring, not here. A clean slab with no pipes and "
-        "a finished false ceiling hiding the zone = not visible (do not guess)."
+        "full runs clamped and aligned across the room = 85-100. Also count exposed plumbing pipes along walls and floors, PVC drainage and water supply pipes, visible pipe connections and service outlets, and electrical conduits embedded in walls or floors. "
+        "Concealed lines can show work is nearing completion, but concealment alone is NOT proof of completion. "
+        "A clean slab with no pipes = not visible (do not guess)."
     ),
     "flat.wall_punning_4": (
         "DRAFT (v4.3 visual-scope). % = completed punned visible wall area / total relevant "
@@ -53,7 +53,7 @@ VISUAL_CRITERIA: dict[str, str] = {
         "corners, reveals, columns, grey/raw/rough patches. Anchors: 0–20 small; 25–40 "
         "limited; 45–60 ~half; 65–75 most with clear unfinished; 80–90 only if unfinished "
         "genuinely small; 100 all observable planes. Large unfinished region → not 90+. "
-        "Clearly punned majority may be 80–90%. White/smooth can support punning, not putty."
+        "Clearly punned majority may be 80-90%. PROJECT RULE (Gypsum / Punning is ONE activity): white, smooth, uniformly finished walls with even surfaces and no rough patches are the primary evidence of completed gypsum/punning; workers applying gypsum or punning mean it has started. Judge the extent of wall coverage across the room. Coloured paint with roller marks means this stage is complete beneath it."
     ),
     "flat.main_door_frame_5": (
         "DRAFT. In progress: main-entrance frame partially set, shims/foam, no shutter. "
@@ -81,8 +81,8 @@ VISUAL_CRITERIA: dict[str, str] = {
         "including corners and around pipe penetrations. % = coated floor+upturn area / "
         "wet-area floor+upturn area. Bare screed/slab = 0; coating on part of floor or no "
         "wall upturn = 30-60; fully coated with upturns and corners = 90-100. Ponding "
-        "test water on a coated floor indicates completion. Laid floor tiles on top = "
-        "done (hidden). Dark dampness or dirt is NOT coating."
+        "test water on a coated floor indicates completion. "
+        "Also look for waterproofing around floor drains and dark or coloured membranes on balcony floors. PROJECT RULE: if toilet tiling is completed (floor and/or wall tiles), waterproofing there is completed (100); the same applies to a balcony whose floor tiling is completed. Dark dampness or dirt is NOT coating."
     ),
     "flat.toilet_door_frame_9": (
         "DRAFT. In progress: toilet door frame leaning/propped, gaps at wall. Complete: "
@@ -113,14 +113,14 @@ VISUAL_CRITERIA: dict[str, str] = {
         "tiles fixed in place / toilet floor area. Bare screed or waterproofed floor = 0; "
         "tiles stacked or loose-laid without bedding = 0 (material only); a few tiles "
         "set = 10-30; most laid with obvious gaps = 50-80; every tile laid, level, "
-        "slope to drain = 95-100. Wall tiles are NOT floor evidence."
+        "slope to drain = 95-100. A BLUE PROTECTIVE SHEET covering the tiles means flooring is completed and being protected (95-100). Wall tiles are NOT floor evidence."
     ),
     "flat.toilet_utility_dado_15": (
         "v4.5 core (Toilet Dado Works). TOILET wall tiles only. % = tiled wall area / "
         "wall area to be tiled (typically to door-head/ceiling height). Bare plaster or "
         "waterproof walls = 0; tiles leaning on the wall or stacked = 0; lower rows only = "
         "20-50; most walls tiled with some panels or the upper band missing = 55-85; "
-        "all walls tiled to full height = 95-100. Floor tiles are NOT dado evidence."
+        "all walls tiled to full height = 95-100. Tile adhesive with exposed unfinished wall sections = partial; grouted joints support completion. Judge the actual extent of wall tiling. Floor tiles are NOT dado evidence."
     ),
     "flat.vitrified_flooring_16": (
         "DRAFT (Floor-1 calibrated). Credit ONLY tiles laid and fixed in place. Early: a "
@@ -128,7 +128,7 @@ VISUAL_CRITERIA: dict[str, str] = {
         "substantial laid area but large unfinished zones remain. Mostly complete: nearly "
         "full coverage with only small gaps. Complete: living/bedroom dry floors fully "
         "tiled with even joints. Do NOT inflate for debris, packing, or tiles stacked/"
-        "leaning. Look down at dry-room floor fields (not toilet anti-skid)."
+        "leaning. Large-format tiles, even alignment and spacing and grouted joints support completion; a BLUE PROTECTIVE SHEET over tiles means the flooring is completed and protected (95-100). Look down at dry-room floor fields (not toilet anti-skid)."
     ),
     "flat.toilet_sitout_balcony_copings_17": (
         "DRAFT. In progress: coping stones missing or dry-set on parapet/sill. Complete: "
@@ -139,7 +139,7 @@ VISUAL_CRITERIA: dict[str, str] = {
         "DRAFT (v4.3). Count frames fixed in actual door openings only — not shutters, "
         "cabinets, lift doors, enclosures, leaning frames, or look-alikes. Capture-level: "
         "one clear installed frame can be 100% for that opening. Room/flat: % = installed "
-        "frames / observable required openings; one frame + bare openings → proportional."
+        "frames / applicable openings; one frame + bare openings -> proportional. Look for vertical jambs and a horizontal head fixed in the wall opening, aligned and anchored, with grouting or filling around the edges."
     ),
     "flat.kitchen_bracket_fixing_granite_fixing_dado_19": (
         "DRAFT. In progress: kitchen brackets bare, granite slabs leaning, dado incomplete. "
@@ -153,7 +153,7 @@ VISUAL_CRITERIA: dict[str, str] = {
     ),
     "flat.main_door_shutter_fixing_temporary_21": (
         "DRAFT. In progress: main frame present but no leaf, or temporary leaf propped. "
-        "Complete: main door shutter hung (temporary leaf acceptable). Look at the main "
+        "Complete: main door shutter hung or fixed (temporary plywood or wooden leaf with temporary hinges or fixing acceptable). Look at the main "
         "entrance leaf in the frame."
     ),
     "flat.internal_door_shutter_fixing_with_hardware_22": (
@@ -258,11 +258,10 @@ VISUAL_CRITERIA: dict[str, str] = {
         "rollers stored in the room are material only (0)."
     ),
     "flat.gypsum_41": (
-        "DRAFT (v5.0). Gypsum Works = gypsum plaster or gypsum board lining on WALLS. Not "
-        "ceilings (ceiling boards are False Ceiling Boxing) and not putty. % = gypsum-finished "
-        "visible wall area / visible wall area. Needs board joints, screw heads, jointing tape "
-        "or a visible gypsum plaster finish. Boards stacked or leaning = 0. Smooth white wall "
-        "alone is NOT proof."
+        "DRAFT (v5.0). Gypsum / Punning is ONE combined activity (never scored twice). Gypsum = gypsum plaster or gypsum board lining on WALLS. "
+        "% = finished visible wall area / visible wall area. Primary evidence: white, smooth, uniformly finished walls with even surfaces and no rough patches; also "
+        "board joints, screw heads, jointing tape or workers applying gypsum. "
+        "Boards stacked or leaning = 0. Ceiling boards are not part of this."
     ),
     "flat.railing_42": (
         "DRAFT (v5.0). Railing = MS or glass railing fixed at the balcony / sit-out / utility "

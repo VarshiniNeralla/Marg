@@ -33,12 +33,12 @@ describe('activity names', () => {
   it('has the new core ids with the right names', () => {
     expect(activityDisplayName('flat.putty_39')).toBe('Putty');
     expect(activityDisplayName('flat.paint_40')).toBe('Paint');
-    expect(activityDisplayName('flat.gypsum_41')).toBe('Gypsum Works');
+    expect(activityDisplayName('flat.gypsum_41')).toBe('Gypsum / Punning Works');
     expect(activityDisplayName('flat.railing_42')).toBe('Railing');
     expect(activityDisplayName('flat.windows_43')).toBe('Windows');
     expect(activityDisplayName('common.putty_10')).toBe('Putty');
     expect(activityDisplayName('common.paint_11')).toBe('Paint');
-    expect(CORE_ACTIVITY_IDS).toHaveLength(21);
+    expect(CORE_ACTIVITY_IDS).toHaveLength(18);
   });
   it('renames Door Shutters even from an old stored name', () => {
     expect(activityDisplayName('flat.core_door_shutters_temporary', 'Door Shutters (Temporary)')).toBe('Door Shutters');
