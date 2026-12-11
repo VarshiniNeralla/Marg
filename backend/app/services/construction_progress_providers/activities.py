@@ -41,6 +41,9 @@ class ActivityDef:
     # Core-catalog only: the scoring-level activity ids this headline activity is
     # computed from (empty = scored directly under its own id).
     components: tuple[str, ...] = ()
+    # Core-catalog only: components that are ALTERNATIVE ways of doing the same job (e.g. gypsum
+    # or punning on a wall). Only the best-evidenced one counts; the others are not averaged in.
+    best_of: tuple[str, ...] = ()
 
 
 # ── Frozen ID tables (T6) — do not renumber ─────────────────────────────────
@@ -336,15 +339,16 @@ _ALL_BY_ID: dict[str, ActivityDef] = {a.activity_id: a for a in ALL_ACTIVITIES}
 
 
 # ── Core catalog: the activities the product actually tracks ────────────────
-# The headline activities (16 flat + 5 common, site order). An id that already exists in the frozen
+# The headline activities (14 flat + 4 common, site order). An id that already exists in the frozen
 # tables is reused (so history lines up); a headline activity that merges several
 # legacy ones gets a new id and is computed from its `components`.
 
 _CORE_PUNNING_CRITERIA = (
-    "Punning Works = cement/POP punning (plaster finish) on WALLS and CEILINGS, scored as "
-    "the average of the two surfaces. Walls and ceilings are scored separately first "
-    "(see component criteria); smooth white putty-looking surfaces are NOT evidence of "
-    "punning stage by themselves."
+    "Gypsum / Punning Works is ONE combined activity (never scored twice). It covers gypsum or "
+    "cement/POP punning on WALLS (whichever is used is what counts) and punning on CEILINGS, scored "
+    "as the average of the wall finish and the ceiling. Primary evidence: white, smooth, uniformly "
+    "finished walls with even surfaces and no rough patches; workers applying gypsum or punning; "
+    "assess how much of the room's wall area is covered."
 )
 _CORE_SERVICE_LINES_CRITERIA = (
     "Service Lines = ceiling MEP runs (plumbing, fire, gas) plus PVC/CPVC water supply "
@@ -359,7 +363,7 @@ _CORE_DOOR_SHUTTERS_CRITERIA = (
 )
 
 # (activity_id, display name, component ids - empty = scored directly under its own id)
-# 16 flat activities in site order. Putty and Paint are single coat-agnostic activities that
+# 14 flat activities in site order (Gypsum and Punning are one activity; false ceiling is N/A). Putty and Paint are single coat-agnostic activities that
 # replaced 1st/2nd coat putty and Primer & 1st Coat Paint (those ids stay in the legacy catalogue).
 _CORE_FLAT_SPEC: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("flat.floor_screed_1", "Screed Works", ()),
@@ -370,8 +374,7 @@ _CORE_FLAT_SPEC: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "flat.plumbing_pvc_waterline_7",
         ),
     ),
-    ("flat.core_punning", "Punning Works", ("flat.ceiling_punning_2", "flat.wall_punning_4")),
-    ("flat.gypsum_41", "Gypsum Works", ()),
+    ("flat.core_punning", "Gypsum / Punning Works", ("flat.ceiling_punning_2", "flat.wall_punning_4", "flat.gypsum_41")),
     ("flat.waterproofing_8", "Waterproofing Works", ()),
     ("flat.toilet_utility_balcony_flooring_14", "Toilet Flooring Works", ()),
     ("flat.toilet_utility_dado_15", "Toilet Dado Works", ()),
@@ -386,20 +389,23 @@ _CORE_FLAT_SPEC: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ),
     ("flat.windows_43", "Windows", ()),
     ("flat.railing_42", "Railing", ()),
-    ("flat.false_ceiling_boxing_24", "False Ceiling Boxing", ()),
     ("flat.electrical_wiring_23", "Electrical Wiring", ()),
     ("flat.putty_39", "Putty", ()),
     ("flat.paint_40", "Paint", ()),
 )
 
-# Common areas only have the activities that exist in a corridor / lobby (5).
+# Common areas only have the activities that exist in a corridor / lobby (4).
 _CORE_COMMON_SPEC: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("common.mep_works_fire_fighting_electrical_0", "Service Lines", ()),
-    ("common.wall_punning_works_1", "Punning Works", ()),
-    ("common.false_ceiling_works_2", "False Ceiling Boxing", ()),
+    ("common.wall_punning_works_1", "Gypsum / Punning Works", ()),
     ("common.putty_10", "Putty", ()),
     ("common.paint_11", "Paint", ()),
 )
+
+# Alternatives inside a merged activity: gypsum and wall punning are two ways to finish the same wall.
+_CORE_BEST_OF: dict[str, tuple[str, ...]] = {
+    "flat.core_punning": ("flat.wall_punning_4", "flat.gypsum_41"),
+}
 
 _CORE_MERGED_CRITERIA: dict[str, str] = {
     "flat.core_punning": _CORE_PUNNING_CRITERIA,
@@ -422,6 +428,7 @@ def _build_core(section: str, spec: tuple[tuple[str, str, tuple[str, ...]], ...]
                 surface_group=first.surface_group,
                 visual_criteria=_CORE_MERGED_CRITERIA[aid],
                 components=components,
+                best_of=_CORE_BEST_OF.get(aid, ()),
             ))
         else:
             base = _ALL_BY_ID[aid]
@@ -447,6 +454,21 @@ CORE_ACTIVITIES: list[ActivityDef] = CORE_FLAT_ACTIVITIES + CORE_COMMON_ACTIVITI
 CORE_IDS: frozenset[str] = frozenset(a.activity_id for a in CORE_ACTIVITIES)
 FROZEN_CORE_FLAT_IDS: tuple[str, ...] = tuple(s[0] for s in _CORE_FLAT_SPEC)
 FROZEN_CORE_COMMON_IDS: tuple[str, ...] = tuple(s[0] for s in _CORE_COMMON_SPEC)
+
+# Project rule: false ceiling exists only inside toilets, so it is NOT tracked as an activity anywhere.
+# Not Applicable activities are never scored, never counted in any percentage and never shown as pending.
+# (They stay in the legacy catalogue so older stored snapshots can still be read.)
+NOT_APPLICABLE_IDS: frozenset[str] = frozenset({
+    "flat.false_ceiling_framing_6",
+    "flat.false_ceiling_boxing_24",
+    "flat.false_ceiling_in_toilets_sitouts_utilities_28",
+    "common.false_ceiling_works_2",
+})
+
+# Ids a stored snapshot may legitimately contain although they are no longer headline activities:
+# the Not Applicable ones above, and Gypsum (now merged into Gypsum / Punning Works). A snapshot made
+# with only these extra ids is still a current-catalogue snapshot, not a "legacy" one.
+RETIRED_HEADLINE_IDS: frozenset[str] = NOT_APPLICABLE_IDS | frozenset({"flat.gypsum_41"})
 
 
 def scope_filtered_core(ids: Iterable[str] | None) -> list[ActivityDef]:

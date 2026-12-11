@@ -189,12 +189,13 @@ def _core_applicable_ids(
 
 def _is_legacy_activity_set(flat_progress: list[dict[str, Any]]) -> bool:
     """Snapshots made before the 14-activity catalogue list activities we cannot rebuild denominators for."""
-    from app.services.construction_progress_providers.activities import CORE_IDS
+    from app.services.construction_progress_providers.activities import CORE_IDS, RETIRED_HEADLINE_IDS
 
+    known = CORE_IDS | RETIRED_HEADLINE_IDS
     for fp in flat_progress or []:
         for room in fp.get("rooms") or []:
             for act in room.get("activities") or []:
-                if str(act.get("activityId") or "") not in CORE_IDS:
+                if str(act.get("activityId") or "") not in known:
                     return True
     return False
 
@@ -237,6 +238,41 @@ def finishing_summaries(flat_progress: list[dict[str, Any]]) -> tuple[dict[str, 
     return flat_summary, common_summary, blended_floor_pct(flat_summary, common_summary)
 
 
+def hide_retired_activities(payload: dict[str, Any]) -> dict[str, Any]:
+    """Presentation-only: drop activities that are no longer tracked from an in-memory snapshot copy.
+
+    * Not Applicable activities (false ceiling) are never shown, so an older snapshot can never display
+      them as pending work.
+    * A stored Gypsum row is hidden when the same list already has the merged Gypsum / Punning Works row,
+      so the one combined activity is never shown twice.
+    Stored documents are not touched; callers pass a copy.
+    """
+    from app.services.construction_progress_providers.activities import NOT_APPLICABLE_IDS
+
+    merged_id = "flat.core_punning"
+    gypsum_id = "flat.gypsum_41"
+
+    def keep(rows: list[Any]) -> list[Any]:
+        has_merged = any(isinstance(a, dict) and a.get("activityId") == merged_id for a in rows)
+        out: list[Any] = []
+        for a in rows:
+            aid = a.get("activityId") if isinstance(a, dict) else None
+            if aid in (merged_id, "common.wall_punning_works_1") and isinstance(a, dict) and a.get("activityName") != "Gypsum / Punning Works":
+                a["activityName"] = "Gypsum / Punning Works"
+            if aid in NOT_APPLICABLE_IDS or (has_merged and aid == gypsum_id):
+                continue
+            out.append(a)
+        return out
+
+    if isinstance(payload.get("activities"), list):
+        payload["activities"] = keep(payload["activities"])
+    for fp in payload.get("flatProgress") or []:
+        for room in (fp.get("rooms") or []) if isinstance(fp, dict) else []:
+            if isinstance(room, dict) and isinstance(room.get("activities"), list):
+                room["activities"] = keep(room["activities"])
+    return payload
+
+
 def present_snapshot_doc(doc: dict[str, Any]) -> dict[str, Any]:
     """In-memory copy of a stored snapshot with the current calculation applied and UTC dates.
 
@@ -253,7 +289,7 @@ def present_snapshot_doc(doc: dict[str, Any]) -> dict[str, Any]:
     out["commonFinishing"] = common_summary
     if flats:
         out["overallProgressPct"] = overall
-    return iso_utc_walk(out)
+    return hide_retired_activities(iso_utc_walk(out))
 
 
 _DISAMBIGUATE_BASES = frozenset({"dress", "sit-out", "balcony"})
@@ -1835,7 +1871,7 @@ def _serialize_snapshot(doc: dict[str, Any] | None) -> dict[str, Any] | None:
         "rigVersion": doc.get("rigVersion") if doc.get("rigVersion") is not None else doc.get("rig_version"),
         "createdAt": doc.get("createdAt"),
     }
-    return iso_utc_walk(refresh_media_urls_in(payload))
+    return hide_retired_activities(iso_utc_walk(refresh_media_urls_in(payload)))
 
 
 def iso_utc(value: Any) -> Any:

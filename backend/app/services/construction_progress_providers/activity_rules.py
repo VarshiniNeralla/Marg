@@ -53,6 +53,8 @@ FLAT_RULES: dict[str, ActivityRule] = {
             "screed rails, strips or level pegs on the floor",
             "flat even floor surface with fine sand-cement texture",
             "slab edges, door thresholds and wall junctions at screed level",
+            "floor tiles being laid or already laid (screed is done beneath them)",
+            "blue protective sheet covering the floor (floor finished and protected)",
         ),
         started_indicators=(
             "screed rails or strips laid on bare slab",
@@ -65,8 +67,9 @@ FLAT_RULES: dict[str, ActivityRule] = {
         ),
         complete_indicators=(
             "continuous flat grey screed across the whole room floor",
+            "floor tiling completed or in progress on top (screed is done beneath)",
+            "blue protective sheet over the floor (screed and tiling done)",
             "no exposed rebar stubs, slab debris or low patches",
-            "rails removed and joints filled",
         ),
         insufficient_evidence=(
             "sand or cement bags stored on the floor",
@@ -85,7 +88,9 @@ FLAT_RULES: dict[str, ActivityRule] = {
         activity_id="flat.mep_ceiling_services_plumbing_fire_gas_3",
         label="Service Lines (ceiling: plumbing, fire, gas)",
         objects_to_find=(
-            "PVC, CPVC or GI pipes slung under the slab on clamps or hangers",
+            "exposed plumbing, PVC drainage or water supply pipes along walls, floors and slab on clamps or hangers",
+            "electrical conduits fixed or embedded in walls, ceiling or floor",
+            "visible pipe connections and service outlets",
             "fire sprinkler pipes with drops and caps",
             "gas line pipe run in the ceiling or upper wall zone",
             "drainage pipes, stubs and sleeves through the slab",
@@ -97,17 +102,17 @@ FLAT_RULES: dict[str, ActivityRule] = {
         ),
         partial_indicators=(
             "some routes clamped and aligned but visible gaps or missing branches",
-            "pipes laid on the floor or stacked are not yet installed",
+            "pipes or conduits laid in position along walls or floor but not all connected",
         ),
         complete_indicators=(
             "full pipe runs clamped, aligned and capped across the ceiling zone",
             "sprinkler drops and drain stubs terminated with caps",
+            "plumbing and electrical service lines installed with connections and outlets in place",
         ),
         insufficient_evidence=(
-            "electrical conduit or cables (that is Electrical Wiring)",
-            "pipes lying on the floor or stacked as material",
+            "pipes or conduit coils stacked loose as material, not installed",
             "a clean plain slab with no pipes",
-            "a finished false ceiling or paint hiding the zone",
+            "services already concealed by finishes: concealment alone is NOT proof of completion",
         ),
         unable_to_determine_when=(
             "ceiling zone is not visible or is covered by false ceiling or boards",
@@ -138,10 +143,10 @@ FLAT_RULES: dict[str, ActivityRule] = {
             "chases patched flush after pipe fixing",
         ),
         insufficient_evidence=(
-            "pipes stacked or lying on the floor",
-            "electrical conduit in chases",
+            "pipes stacked loose as material, not installed",
             "empty chases or bare wall",
             "fixtures standing nearby without pipe stubs",
+            "walls already tiled or plastered over: concealment alone is NOT proof of completion",
         ),
         unable_to_determine_when=(
             "wall is already tiled or plastered over and pipes cannot be seen",
@@ -192,23 +197,27 @@ FLAT_RULES: dict[str, ActivityRule] = {
             "smooth grey or off-white cement/POP plaster finish on walls",
             "rough bare block, brick or concrete patches",
             "corners, reveals, columns, beam faces and plaster lines",
+            "white, smooth, uniformly finished walls (gypsum / punning finish)",
+            "workers applying gypsum or punning on a wall",
         ),
         started_indicators=(
             "first plaster patches or screed lines on bare masonry",
             "plaster bands or gauge strips along a wall",
+            "workers applying gypsum or punning",
         ),
         partial_indicators=(
-            "part of the wall smooth, lower or upper bands still rough or bare",
-            "% = punned visible wall area / total visible wall area",
+            "part of the wall smooth and white, lower or upper bands still rough or bare",
+            "% = gypsum/punned visible wall area / total visible wall area",
         ),
         complete_indicators=(
-            "all visible wall planes smooth with straight corners and reveals",
-            "no bare block, brick joints or grey rough patches",
+            "all visible wall planes white, smooth and evenly finished with straight corners and reveals",
+            "no bare block, brick joints, rough or grey patches",
         ),
         insufficient_evidence=(
-            "white or smooth surface that is actually putty or paint",
+            "coloured paint with roller or cut-in marks (a later stage: judge Paint, not this)",
             "how finished the room looks overall",
             "tiles or cladding on walls",
+            "uneven walls with visible rough patches (not yet finished)",
         ),
         unable_to_determine_when=(
             "walls are covered by scaffolding, boards or stored material",
@@ -226,6 +235,8 @@ FLAT_RULES: dict[str, ActivityRule] = {
             "grey, black, blue, green or cementitious slurry coat",
             "pipe penetrations, floor traps and corners sealed with coating",
             "ponding water-test marks or a bunded water layer",
+            "waterproofing around floor drains",
+            "completed floor tiling in a toilet or balcony (waterproofing is assumed done beneath it)",
         ),
         started_indicators=(
             "first coat on part of the floor",
@@ -239,6 +250,7 @@ FLAT_RULES: dict[str, ActivityRule] = {
             "continuous coating over floor with upturn at all walls and corners",
             "coating sealed around pipe penetrations",
             "ponding test water standing on the coated floor",
+            "PROJECT RULE: toilet or balcony tiling completed means waterproofing is completed",
         ),
         insufficient_evidence=(
             "dark dampness, dirt or wet patches on screed",
@@ -247,10 +259,10 @@ FLAT_RULES: dict[str, ActivityRule] = {
             "tile adhesive or stacked tiles",
         ),
         unable_to_determine_when=(
-            "wet-area floor is not visible or is already tiled over (concealed)",
+            "wet-area floor is not visible and no completed tiling shows it was done",
             "cannot tell coating from stain or wet screed",
         ),
-        scope_note="100% = wet-area floor and wall upturns fully coated; wet areas only.",
+        scope_note="100% = wet-area floor and wall upturns fully coated, or the toilet / balcony tiling is completed (project rule); wet areas only.",
         concealed_when_finished=True,
     ),
     "flat.toilet_utility_balcony_flooring_14": ActivityRule(
@@ -261,6 +273,7 @@ FLAT_RULES: dict[str, ActivityRule] = {
             "tile joints, spacers and slope towards the floor drain",
             "tile adhesive or mortar bedding on the toilet floor",
             "cut tiles around the WC point and drain",
+            "blue protective sheet covering finished tiles",
         ),
         started_indicators=(
             "first few tiles fixed next to the door or drain",
@@ -273,6 +286,7 @@ FLAT_RULES: dict[str, ActivityRule] = {
         complete_indicators=(
             "every toilet floor tile laid level with even joints",
             "visible slope to the drain and neat cuts at edges",
+            "blue protective sheet over the tiles (flooring completed and being protected)",
         ),
         insufficient_evidence=(
             "tiles stacked in boxes or leaning on walls",
@@ -281,7 +295,7 @@ FLAT_RULES: dict[str, ActivityRule] = {
             "bare waterproofed floor",
         ),
         unable_to_determine_when=(
-            "toilet floor not in view or covered by plastic or debris",
+            "toilet floor not in view or covered by debris",
             "room is not clearly a toilet",
         ),
         scope_note="100% = whole toilet floor tiled; toilets only, not dry rooms.",
@@ -295,6 +309,7 @@ FLAT_RULES: dict[str, ActivityRule] = {
             "tile courses, joints and spacers on the wall",
             "tile adhesive on wall plaster",
             "tiling height reaching door head or ceiling line",
+            "grouted tile joints, tile adhesive and exposed unfinished wall sections",
         ),
         started_indicators=(
             "first rows of wall tiles fixed at the bottom or corner",
@@ -307,6 +322,7 @@ FLAT_RULES: dict[str, ActivityRule] = {
         complete_indicators=(
             "all toilet walls tiled to full height",
             "cut tiles neat at niches, pipes and corners",
+            "tile joints grouted",
         ),
         insufficient_evidence=(
             "tiles leaning on the wall or stacked",
@@ -328,6 +344,8 @@ FLAT_RULES: dict[str, ActivityRule] = {
             "tile joints and spacers",
             "tile bedding mortar or adhesive and bare screed edges",
             "skirting line and door threshold tiles",
+            "tile alignment, even spacing and grouted joints",
+            "blue protective sheet covering finished flooring",
         ),
         started_indicators=(
             "a few tiles laid in one corner or doorway",
@@ -339,16 +357,16 @@ FLAT_RULES: dict[str, ActivityRule] = {
         ),
         complete_indicators=(
             "whole dry-room floor tiled with even joints",
-            "cuts neat at walls and thresholds",
+            "joints grouted, cuts neat at walls and thresholds",
+            "blue protective sheet over the tiles (flooring completed and protected)",
         ),
         insufficient_evidence=(
             "tiles stacked, leaning or in boxes",
-            "packing, plastic cover or debris on floor",
+            "packing or debris on floor",
             "anti-skid tiles in toilets (different activity)",
             "grey screed only",
         ),
         unable_to_determine_when=(
-            "floor is covered by protective sheets so tiles cannot be seen",
             "floor is not in view",
         ),
         scope_note="100% = whole visible dry-room floor tiled; toilets, utility and balcony excluded.",
@@ -362,6 +380,7 @@ FLAT_RULES: dict[str, ActivityRule] = {
             "frame head and jambs plumb with wedges, shims or foam",
             "bedroom, toilet and kitchen door openings",
             "bare openings without frames",
+            "grouting or filling around the frame edges, anchoring and alignment",
         ),
         started_indicators=(
             "frame placed in opening with temporary props",
@@ -372,7 +391,7 @@ FLAT_RULES: dict[str, ActivityRule] = {
             "% = fixed frames / visible required openings",
         ),
         complete_indicators=(
-            "frames fixed plumb in all visible openings",
+            "frames (vertical jambs and horizontal head) fixed plumb in all applicable openings",
             "gaps to the wall packed or grouted",
         ),
         insufficient_evidence=(
@@ -392,7 +411,8 @@ FLAT_RULES: dict[str, ActivityRule] = {
         label="Main Door Shutter (temporary)",
         objects_to_find=(
             "main entrance door leaf hung in the frame",
-            "hinges, temporary bolt or lock on the entrance leaf",
+            "temporary plywood or wooden shutter fitted to the frame",
+            "hinges, temporary bolt, lock or other temporary fixing on the entrance leaf",
             "entrance frame without a leaf",
         ),
         started_indicators=(
@@ -422,8 +442,8 @@ FLAT_RULES: dict[str, ActivityRule] = {
         activity_id="flat.internal_door_shutter_fixing_with_hardware_22",
         label="Internal Door Shutters with Hardware",
         objects_to_find=(
-            "flush door leaves hung in internal door frames",
-            "hinges, latch, handle or tower bolt on the leaf",
+            "temporary plywood or wooden shutters / flush door leaves hung in internal door frames",
+            "hinges or temporary fixing arrangement on the leaf",
             "frames with no leaf",
             "leaves stacked or leaning nearby",
         ),
@@ -436,7 +456,7 @@ FLAT_RULES: dict[str, ActivityRule] = {
             "% = hung leaves / visible internal frames",
         ),
         complete_indicators=(
-            "all visible internal leaves hung in frames with hardware fitted",
+            "all applicable internal openings have a shutter (temporary acceptable) hung or fixed",
             "leaves align with the frame with even gaps",
         ),
         insufficient_evidence=(
@@ -529,28 +549,32 @@ FLAT_RULES: dict[str, ActivityRule] = {
             "board joints, screw heads, jointing tape and compound on walls",
             "smooth even gypsum finish with straight reveals and corners",
             "GI wall channels or studs waiting for boards",
+            "white, smooth, uniformly finished walls without rough patches",
+            "workers applying gypsum or punning",
         ),
         started_indicators=(
             "first boards screwed on a wall frame",
             "first gypsum plaster patches on a wall",
+            "workers applying gypsum or punning",
         ),
         partial_indicators=(
             "boards or gypsum plaster on some walls, other walls still bare masonry or framing",
             "% = gypsum-finished wall area / wall area in view that gets gypsum",
         ),
         complete_indicators=(
-            "all walls in view lined with boards or gypsum plaster, joints taped and filled",
+            "all walls in view white, smooth and evenly finished, no rough patches",
+            "or lined with boards, joints taped and filled",
             "straight corners and reveals, no bare masonry or framing left",
         ),
         insufficient_evidence=(
-            "ceiling boards (that is False Ceiling Boxing, not gypsum walls)",
-            "smooth white wall alone (putty, paint and punning look alike)",
+            "ceiling boards (not part of this project's wall scope)",
+            "coloured paint with roller or cut-in marks (a later stage)",
             "boards or gypsum bags stacked or leaning against a wall",
             "GI framing alone with no boards",
         ),
         unable_to_determine_when=(
-            "cannot tell gypsum from punning, putty or paint",
             "walls are not in view or covered by material",
+            "lighting makes smooth versus rough surface unreadable",
         ),
         scope_note="100% = every wall in view that gets gypsum is lined or plastered; walls only, never ceilings.",
         concealed_when_finished=False,
@@ -860,8 +884,11 @@ COMMON_RULES: dict[str, ActivityRule] = {
 # reading above 0 is kept. Look-alike-prone activities are strict: "smooth", "white" or "flat"
 # alone is never proof. Kept as one table so a site engineer can review them in one place.
 
-_PIPE_PROOF = ("pipe", "clamp", "hanger", "sprinkler", "sleeve", "stub", "duct", "drain")
+_PIPE_PROOF = ("pipe", "conduit", "clamp", "outlet", "connection", "hanger", "sprinkler", "sleeve", "stub", "duct", "drain")
 _PLASTER_PROOF = ("plaster", "punn", "pop finish", "gauge strip", "cement", "screed line", "grey")
+# Gypsum / punning is judged from the wall surface itself: white, smooth, uniformly finished walls (or the
+# workers applying it) are the primary evidence for this combined activity.
+_WALL_FINISH_PROOF = ("smooth", "white", "uniform", "worker", "gypsum", "even finish", "even surface") + _PLASTER_PROOF
 _PUTTY_PROOF = ("putty", "skim", "trowel", "blade", "sanding", "sanded", "patch", "coat")
 _PAINT_PROOF = ("paint", "primer", "coat", "roller", "cut-in", "cut in", "masked", "masking", "splash", "brush")
 _FALSE_CEILING_PROOF = (
@@ -870,27 +897,27 @@ _FALSE_CEILING_PROOF = (
 )
 
 PROOF_INDICATORS: dict[str, tuple[str, ...]] = {
-    "flat.floor_screed_1": ("screed", "levelled", "leveled", "cement-sand", "sand-cement", "sand cement", "rail", "level peg", "trowel"),
+    "flat.floor_screed_1": ("screed", "tile", "tiling", "blue protective sheet", "protective sheet", "levelled", "leveled", "cement-sand", "sand-cement", "sand cement", "rail", "level peg", "trowel"),
     "flat.mep_ceiling_services_plumbing_fire_gas_3": _PIPE_PROOF + ("gas line",),
     "flat.plumbing_pvc_waterline_7": ("pipe", "stub", "elbow", "chase", "cpvc", "pvc", "tee", "floor trap"),
     "flat.ceiling_punning_2": _PLASTER_PROOF,
-    "flat.wall_punning_4": _PLASTER_PROOF,
-    "flat.waterproofing_8": ("waterproof", "coating", "membrane", "slurry", "upturn", "bund", "ponding", "brush"),
-    "flat.toilet_utility_balcony_flooring_14": ("tile", "joint", "spacer", "adhesive", "bedding"),
-    "flat.toilet_utility_dado_15": ("tile", "joint", "spacer", "adhesive", "dado"),
-    "flat.vitrified_flooring_16": ("tile", "vitrified", "porcelain", "joint", "spacer", "skirting"),
-    "flat.internal_door_frames_18": ("frame", "jamb", "shim", "wedge", "holdfast"),
-    "flat.main_door_shutter_fixing_temporary_21": ("shutter", "leaf", "hinge", "hung", "bolt", "lock"),
-    "flat.internal_door_shutter_fixing_with_hardware_22": ("shutter", "leaf", "hinge", "hung", "latch", "handle", "bolt"),
+    "flat.wall_punning_4": _WALL_FINISH_PROOF,
+    "flat.waterproofing_8": ("waterproof", "coating", "membrane", "tile", "tiling", "dado", "drain", "slurry", "upturn", "bund", "ponding", "brush"),
+    "flat.toilet_utility_balcony_flooring_14": ("tile", "blue protective sheet", "protective sheet", "grout", "joint", "spacer", "adhesive", "bedding"),
+    "flat.toilet_utility_dado_15": ("tile", "joint", "spacer", "adhesive", "dado", "grout"),
+    "flat.vitrified_flooring_16": ("tile", "vitrified", "blue protective sheet", "protective sheet", "grout", "porcelain", "joint", "spacer", "skirting"),
+    "flat.internal_door_frames_18": ("frame", "jamb", "shim", "wedge", "holdfast", "head", "anchor", "grout"),
+    "flat.main_door_shutter_fixing_temporary_21": ("shutter", "leaf", "hinge", "hung", "bolt", "lock", "plywood", "panel"),
+    "flat.internal_door_shutter_fixing_with_hardware_22": ("shutter", "leaf", "hinge", "hung", "latch", "handle", "bolt", "plywood", "panel", "temporary"),
     "flat.false_ceiling_boxing_24": _FALSE_CEILING_PROOF,
     "flat.electrical_wiring_23": ("conduit", "box", "wire", "cable", "fan hook", "mcb", "chase"),
-    "flat.gypsum_41": ("gypsum", "board joint", "screw head", "jointing", "tape", "joint compound"),
+    "flat.gypsum_41": _WALL_FINISH_PROOF + ("board joint", "screw head", "jointing", "tape", "joint compound"),
     "flat.windows_43": ("window", "glazing", "glass", "ventilator", "sash"),
     "flat.railing_42": ("railing", "handrail", "post", "baluster", "balustrade", "glass panel", "rail"),
     "flat.putty_39": _PUTTY_PROOF,
     "flat.paint_40": _PAINT_PROOF,
     "common.mep_works_fire_fighting_electrical_0": ("pipe", "tray", "conduit", "sprinkler", "clamp", "hanger", "sleeve", "cable", "riser"),
-    "common.wall_punning_works_1": _PLASTER_PROOF,
+    "common.wall_punning_works_1": _WALL_FINISH_PROOF,
     "common.false_ceiling_works_2": _FALSE_CEILING_PROOF,
     "common.putty_10": _PUTTY_PROOF,
     "common.paint_11": _PAINT_PROOF,
@@ -938,8 +965,8 @@ DEPENDENCIES: tuple[Dependency, ...] = (
     Dependency(_S, _WPF, "cap", "Waterproofing is applied over screed; capped at waterproofing %."),
     Dependency(_S, _VF, "full", "Tiles cannot be laid without screed beneath; capped at flooring %."),
     Dependency(_S, _TF, "full", "Toilet tiles cannot be laid without screed beneath; capped at flooring %."),
-    Dependency(_WPF, _TF, "cap", "Toilet tiles go over waterproofing; only with direct tile evidence."),
-    Dependency(_WPF, _TD, "none", "Waterproofing precedes dado; ordering only."),
+    Dependency(_WPF, _TF, "cap", "Project rule: completed toilet tiling means waterproofing is completed; only with direct tile evidence."),
+    Dependency(_WPF, _TD, "cap", "Project rule: completed toilet wall tiling proves waterproofing was done beneath it."),
     Dependency(_TF, _TD, "none", "Floor and dado overlap in toilets; ordering only."),
     Dependency(_WP, _TD, "none", "Wall plaster precedes dado; ordering only."),
     # Punning and paint chain.

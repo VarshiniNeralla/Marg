@@ -68,4 +68,4 @@ def test_merged_punning_is_the_mean_and_tiles_credit_the_screed():
     # Room breakdown carries only core activity names.
     names = {a.activity_name for fp in result.flat_progress for r in fp.rooms for a in r.activities}
     assert names <= {a.name for a in CORE_ACTIVITIES}
-    assert "Punning Works" in names
+    assert "Gypsum / Punning Works" in names
