@@ -6,6 +6,8 @@ import type {
 import { statusConfig } from '@/data/mockData';
 import type { ProjectArchived, WfCapturePin, WfFlat, WfFloor, WfRoom } from './workflowStore';
 
+import { toMs } from '@/utils/analyticsStats';
+
 export { statusConfig };
 
 export interface WorkflowData {
@@ -314,29 +316,34 @@ export function getRoomHistory(capture: MockCapture | undefined): RoomHistory | 
 // ── Aggregated stats ──────────────────────────────────────────────────────────
 
 export function computeDashboardStats(data: WorkflowData) {
-  const activeProjects = data.projects.filter(p => !p.archived && p.status === 'active');
-  const pendingReviews = data.captures.filter(c => c.status === 'review').length;
+  const liveProjects = data.projects.filter(p => !p.archived);
+  const liveIds = new Set(liveProjects.map(p => p.id));
+  const activeProjects = liveProjects.filter(p => p.status === 'active');
+  // Archived (recycle-bin) projects are not counted anywhere, so totals match the Projects page.
+  const captures = data.captures.filter(c => liveIds.has(c.projectId));
+  const tours = data.tours.filter(t => liveIds.has(t.projectId));
+  const pendingReviews = captures.filter(c => c.status === 'review').length;
   const mappedRooms = data.rooms.filter(r =>
-    data.captures.some(c => c.roomId === r.id && c.status === 'processed')
+    liveIds.has(r.projectId) && captures.some(c => c.roomId === r.id && c.status === 'processed')
   ).length;
 
   return {
-    projectCount: data.projects.filter(p => !p.archived).length,
+    projectCount: liveProjects.length,
     activeProjectCount: activeProjects.length,
-    towerCount: data.towers.length,
-    flatCount: data.flats.length,
-    roomCount: data.rooms.length,
+    towerCount: data.towers.filter(t => liveIds.has(t.projectId)).length,
+    flatCount: data.flats.filter(f => liveIds.has(f.projectId)).length,
+    roomCount: data.rooms.filter(r => liveIds.has(r.projectId)).length,
     mappedRoomCount: mappedRooms,
-    captureCount: data.captures.length,
+    captureCount: captures.length,
     // Captures made in the last 7 days (the dashboard card shows this under the total, not review backlog).
-    capturesLast7Days: data.captures.filter(c => {
-      const t = Date.parse(String(c.capturedAt || c.uploadedAt || ''));
-      return Number.isFinite(t) && Date.now() - t <= 7 * 24 * 3600 * 1000;
+    capturesLast7Days: captures.filter(c => {
+      const t = toMs(c.capturedAt || c.uploadedAt);
+      return t !== null && Date.now() - t <= 7 * 24 * 3600 * 1000;
     }).length,
     // Store already keeps only live uploaded walkthroughs; keep both KPIs aligned.
-    tourCount: data.tours.length,
-    publishedTourCount: data.tours.filter(t => t.status === 'published').length,
-    toursPendingPublish: data.tours.filter(t => t.status !== 'published').length,
+    tourCount: tours.length,
+    publishedTourCount: tours.filter(t => t.status === 'published').length,
+    toursPendingPublish: tours.filter(t => t.status !== 'published').length,
     pendingReviews,
     defectOpenCount: data.defects.filter(d => d.status === 'open' || d.status === 'in_progress').length,
   };

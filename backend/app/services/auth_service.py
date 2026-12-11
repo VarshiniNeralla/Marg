@@ -123,6 +123,21 @@ class AuthService:
             # privilege — fall back to the safe default. Never escalate.
             role = "user"
 
+        # A manager only ever sees the site(s) chosen for them, so an account without one would be useless (it sees
+        # nothing). Refuse before creating the user, and refuse a site that is not in this organisation.
+        if role == "manager":
+            chosen = [str(p).strip() for p in (payload.assigned_project_ids or []) if str(p).strip()]
+            if not chosen:
+                raise ValidationException("Select at least one project (site) for a manager account")
+            org_variants = self._id_variants(str(org.id))
+            for pid in chosen:
+                found = await self._db.projects.find_one({
+                    "_id": {"$in": self._id_variants(pid)},
+                    "$or": [{"orgId": {"$in": org_variants}}, {"org_id": {"$in": org_variants}}],
+                })
+                if not found:
+                    raise ValidationException("The selected project does not exist in this organization")
+
         # 5. Hash password and create user document
         user = UserDocument(
             org_id=org.id,

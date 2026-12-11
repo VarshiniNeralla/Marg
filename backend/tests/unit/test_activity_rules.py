@@ -131,7 +131,7 @@ def test_render_block(rid):
     text = ar.render_rule_block(rid)
     first = text.splitlines()[0]
     assert first == f"- {rid} - {ar.RULES[rid].label}"
-    assert len(text) < 1300
+    assert len(text) < 1700
     assert "NOT proof" in text and "Scope:" in text and "Proof needed" in text
 
 

@@ -1,11 +1,16 @@
-import { computeProjectCoverage } from '@/utils/projectCoverage';
+import {
+  buildIstWeekBuckets, captureActivity, captureTrend, computeInsights, coverageGaps, fmtNum, fmtPct,
+  projectBreakdown, recentCaptures, scopeAnalytics, toMs, tourTrend,
+} from '@/utils/analyticsStats';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Box, Typography, Grid, MenuItem, Select, type SelectChangeEvent } from '@mui/material';
+import {
+  Alert, Box, Button, Grid, IconButton, MenuItem, Select, Tooltip, Typography, type SelectChangeEvent,
+} from '@mui/material';
 import {
   RateReviewRounded, MapRounded, ArrowBackRounded,
   CameraAltRounded, ViewInArRounded, PlaceRounded, InsightsRounded,
-  FolderRounded,
+  FolderRounded, RefreshRounded,
 } from '@mui/icons-material';
 import { colors, motion } from '@theme/tokens';
 import { useWorkflowStore } from '@store/workflowStore';
@@ -234,38 +239,6 @@ function StatTile({
     </Box>
   );
 }
-
-function buildWeekBuckets(count = 8) {
-  const weeks: Array<{
-    label: string;
-    start: Date;
-    end: Date;
-  }> = [];
-  const now = new Date();
-  const startOfThisWeek = new Date(now);
-  startOfThisWeek.setHours(0, 0, 0, 0);
-  startOfThisWeek.setDate(startOfThisWeek.getDate() - startOfThisWeek.getDay());
-
-  for (let i = count - 1; i >= 0; i -= 1) {
-    const start = new Date(startOfThisWeek);
-    start.setDate(start.getDate() - i * 7);
-    const end = new Date(start);
-    end.setDate(end.getDate() + 7);
-    weeks.push({
-      label: `${start.toLocaleString('default', { month: 'short' })} ${start.getDate()}`,
-      start,
-      end,
-    });
-  }
-  return weeks;
-}
-
-function parseCaptureDate(raw?: string | null): Date | null {
-  if (!raw) return null;
-  const d = new Date(raw);
-  return Number.isNaN(d.getTime()) ? null : d;
-}
-
 function HorizontalBar({
   label, valueLabel, pct, color, to,
 }: {
@@ -300,6 +273,34 @@ function HorizontalBar({
   );
 }
 
+function SectionHeading({ title, help }: { title: string; help?: string }) {
+  return (
+    <Box sx={{ mt: 4, mb: 1.5 }}>
+      <Typography component="h2" sx={{ fontSize: '1.0625rem', fontWeight: 800, color: colors.textStrong, letterSpacing: '-0.02em' }}>
+        {title}
+      </Typography>
+      {help && <Typography sx={{ fontSize: '0.8125rem', color: colors.textMuted }}>{help}</Typography>}
+    </Box>
+  );
+}
+
+function EmptyNote({ title, body }: { title: string; body?: string }) {
+  return (
+    <Box sx={{ py: 2.5, textAlign: 'center' }}>
+      <Typography sx={{ fontSize: '0.875rem', fontWeight: 600, color: colors.textStrong, mb: 0.5 }}>{title}</Typography>
+      {body && <Typography sx={{ fontSize: '0.8125rem', color: colors.textMuted }}>{body}</Typography>}
+    </Box>
+  );
+}
+
+const progressColor = (pct: number) => (pct >= 80 ? '#16a34a' : pct >= 40 ? '#d97706' : '#2563eb');
+
+function formatAsOf(ms: number): string {
+  return `${new Intl.DateTimeFormat('en-IN', {
+    day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata',
+  }).format(new Date(ms))} IST`;
+}
+
 export default function AnalyticsPage() {
   const user = useAuthStore(s => s.user);
   const overviewPath = getRoleLandingPath(user?.role);
@@ -311,246 +312,122 @@ export default function AnalyticsPage() {
   const floorPlans = useWorkflowStore(s => s.floorPlans);
   const captures = useWorkflowStore(s => s.captures);
   const pins = useWorkflowStore(s => s.capturePins);
+  const snapshotStatus = useWorkflowStore(s => s.apiSnapshotStatus);
+  const snapshotError = useWorkflowStore(s => s.apiSnapshotError);
+  const retryApiSnapshot = useWorkflowStore(s => s.retryApiSnapshot);
+  const storeLoading = snapshotStatus === 'loading' || snapshotStatus === 'idle';
 
   const [projectId, setProjectId] = useState('all');
   const [progressFloors, setProgressFloors] = useState<FloorSummary[]>([]);
   const [progressLoading, setProgressLoading] = useState(true);
+  const [progressError, setProgressError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [asOf, setAsOf] = useState(() => Date.now());
 
   useEffect(() => {
     let cancelled = false;
     setProgressLoading(true);
+    setProgressError(false);
     constructionProgressService.listFloors()
-      .then(list => { if (!cancelled) setProgressFloors(list); })
-      .catch(() => { if (!cancelled) setProgressFloors([]); })
+      .then(list => { if (!cancelled) { setProgressFloors(list); setAsOf(Date.now()); } })
+      .catch(() => { if (!cancelled) { setProgressFloors([]); setProgressError(true); } })
       .finally(() => { if (!cancelled) setProgressLoading(false); });
     return () => { cancelled = true; };
-  }, []);
+  }, [reloadKey]);
 
-  const activeProjects = useMemo(
-    () => projects.filter(p => !p.archived && p.status === 'active'),
-    [projects],
-  );
+  const liveProjects = useMemo(() => projects.filter(p => !p.archived), [projects]);
+  const activeProjects = useMemo(() => liveProjects.filter(p => p.status === 'active'), [liveProjects]);
 
-  const scoped = useMemo(() => {
-    const matchProject = (id?: string | null) =>
-      !projectId || projectId === 'all' || id === projectId;
+  const scoped = useMemo(() => scopeAnalytics({
+    projectId, projects, towers, floors, floorPlans, captures, tours, pins, progress: progressFloors,
+  }), [projectId, projects, towers, floors, floorPlans, captures, tours, pins, progressFloors]);
 
-    const scopedProjects = projectId === 'all'
-      ? projects.filter(p => !p.archived)
-      : projects.filter(p => p.id === projectId);
-    const projectIds = new Set(scopedProjects.map(p => p.id));
-    const scopedTowers = towers.filter(t => projectIds.has(t.projectId));
-    const towerIds = new Set(scopedTowers.map(t => t.id));
-    const scopedFloors = floors.filter(f => towerIds.has(f.towerId));
-    const floorIds = new Set(scopedFloors.map(f => f.id));
-    const scopedPlans = floorPlans.filter(fp =>
-      matchProject(fp.projectId) || floorIds.has(fp.floorId),
-    );
-    const scopedCaptures = captures.filter(c => matchProject(c.projectId));
-    const scopedTours = tours.filter(t => matchProject(t.projectId));
-    const scopedPins = pins.filter(p =>
-      matchProject(p.projectId) || floorIds.has(p.floorId),
-    );
-    const scopedProgress = progressFloors.filter(f => matchProject(f.projectId));
+  const insights = useMemo(() => computeInsights(scoped), [scoped]);
+  const gaps = useMemo(() => coverageGaps(scoped), [scoped]);
+  const breakdown = useMemo(() => projectBreakdown(scoped), [scoped]);
+  const recent = useMemo(() => recentCaptures(scoped.captures, 6), [scoped.captures]);
+  const activity = useMemo(() => captureActivity(scoped.captures, Date.now()), [scoped.captures, asOf]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    return {
-      projects: scopedProjects,
-      floors: scopedFloors,
-      floorPlans: scopedPlans,
-      captures: scopedCaptures,
-      tours: scopedTours,
-      pins: scopedPins,
-      progress: scopedProgress,
-    };
-  }, [projectId, projects, towers, floors, floorPlans, captures, tours, pins, progressFloors]);
+  const weeks = useMemo(() => buildIstWeekBuckets(Date.now(), 8), [asOf]); // eslint-disable-line react-hooks/exhaustive-deps
+  const captureSeries = useMemo(() => {
+    const counts = captureTrend(scoped, weeks);
+    return weeks.map((w, i) => ({ label: w.label, value: counts[i], displayValue: fmtNum(counts[i]) }));
+  }, [scoped, weeks]);
+  const tourSeries = useMemo(() => {
+    const counts = tourTrend(scoped, weeks);
+    return weeks.map((w, i) => ({ label: w.label, value: counts[i], displayValue: fmtNum(counts[i]) }));
+  }, [scoped, weeks]);
 
-  const insights = useMemo(() => {
-    const pendingCaptures = scoped.captures.filter(c => c.status === 'review').length;
-    const publishedTours = scoped.tours.filter(t => t.status === 'published');
-    const tourSignOffBacklog = publishedTours.filter(t => !t.managerReviewed).length;
-    const pinsWithCapture = scoped.pins.filter(p => (p.captureIds?.length ?? 0) > 0).length;
-    const pinCoverage = scoped.pins.length > 0
-      ? Math.round((pinsWithCapture / scoped.pins.length) * 100)
-      : 0;
-    const floorsMapped = new Set(scoped.floorPlans.map(fp => fp.floorId)).size;
-    const floorPlanCoverage = scoped.floors.length > 0
-      ? Math.round((floorsMapped / scoped.floors.length) * 100)
-      : 0;
-    const analyzed = scoped.progress.filter(f => f.analyzed);
-    const avgProgress = analyzed.length
-      ? Math.round(
-        analyzed.reduce((sum, f) => sum + (f.overallProgressPct ?? 0), 0) / analyzed.length,
-      )
-      : 0;
-
-    return {
-      pendingCaptures,
-      publishedTours: publishedTours.length,
-      tourSignOffBacklog,
-      pinsTotal: scoped.pins.length,
-      pinsWithCapture,
-      pinCoverage,
-      floorsMapped,
-      floorsTotal: scoped.floors.length,
-      floorPlanCoverage,
-      analyzedFloors: analyzed.length,
-      progressFloorsTotal: scoped.progress.length,
-      avgProgress,
-      captureTotal: scoped.captures.length,
-    };
-  }, [scoped]);
-
-  const captureTrend = useMemo(() => {
-    const weeks = buildWeekBuckets(8);
-    const counts = weeks.map(() => 0);
-    for (const c of scoped.captures) {
-      const d = parseCaptureDate(c.capturedAt || c.uploadedAt);
-      if (!d) continue;
-      const idx = weeks.findIndex(w => d >= w.start && d < w.end);
-      if (idx >= 0) counts[idx] += 1;
-    }
-    return weeks.map((w, i) => ({
-      label: w.label,
-      value: counts[i],
-      displayValue: String(counts[i]),
-    }));
-  }, [scoped.captures]);
-
-  const tourTrend = useMemo(() => {
-    const weeks = buildWeekBuckets(8);
-    const published = weeks.map(() => 0);
-    for (const t of scoped.tours.filter(x => x.status === 'published')) {
-      const capture = scoped.captures.find(c => c.id === t.captureId);
-      const d = parseCaptureDate(capture?.capturedAt || t.lastCapture) ?? new Date();
-      const idx = weeks.findIndex(w => d >= w.start && d < w.end);
-      if (idx >= 0) published[idx] += 1;
-    }
-    return weeks.map((w, i) => ({
-      label: w.label,
-      value: published[i],
-      displayValue: String(published[i]),
-    }));
-  }, [scoped.tours, scoped.captures]);
-
-  // Project coverage = the average of the coverage of EVERY floor in the project.
-  // A floor's coverage is the share of its capture points that have at least one capture; a floor with no floor
-  // plan or no capture points yet counts as 0%, so un-mapped floors pull the project figure down instead of being
-  // ignored. (Pooling all pins together let floors with many points outweigh the rest.)
-  const projectCoverage = useMemo(() => {
-    const rows = scoped.projects.map(p => {
-      const pCaptures = scoped.captures.filter(c => c.projectId === p.id).length;
-      const pTours = scoped.tours.filter(t => t.projectId === p.id && t.status === 'published').length;
-      const towerIds = new Set(towers.filter(t => t.projectId === p.id).map(t => t.id));
-      const pFloors = floors.filter(f => towerIds.has(f.towerId));
-      const pPins = scoped.pins.filter(pin => pin.projectId === p.id);
-      const mapped = new Set(floorPlans.filter(fp => fp.projectId === p.id).map(fp => fp.floorId)).size;
-
-      const { score, startedFloors } = computeProjectCoverage(pFloors.map(f => f.id), pPins);
-      return {
-        id: p.id,
-        name: p.name,
-        captures: pCaptures,
-        tours: pTours,
-        pins: pPins.length,
-        capturedPins: pPins.filter(pin => (pin.captureIds?.length ?? 0) > 0).length,
-        mapped,
-        floors: pFloors.length,
-        startedFloors,
-        score,
-      };
-    }).sort((a, b) => b.score - a.score || b.captures - a.captures);
-    return rows;
-  }, [scoped, floors, towers, floorPlans]);
-
-  const progressLeaders = useMemo(() => {
-    return [...scoped.progress]
-      .filter(f => f.analyzed && f.overallProgressPct != null)
-      .sort((a, b) => (b.overallProgressPct ?? 0) - (a.overallProgressPct ?? 0))
-      .slice(0, 6);
-  }, [scoped.progress]);
+  const progressLeaders = useMemo(() => [...scoped.progress]
+    .filter(f => f.analyzed && f.overallProgressPct != null)
+    .sort((a, b) => (b.overallProgressPct ?? 0) - (a.overallProgressPct ?? 0))
+    .slice(0, 6), [scoped.progress]);
 
   const [captureHover, setCaptureHover] = useState<ChartPoint | null>(null);
   const [tourHover, setTourHover] = useState<ChartPoint | null>(null);
-  const maxCapture = Math.max(...captureTrend.map(d => d.value), 1);
-  const maxTour = Math.max(...tourTrend.map(d => d.value), 1);
+  const maxCapture = Math.max(...captureSeries.map(d => d.value), 1);
+  const maxTour = Math.max(...tourSeries.map(d => d.value), 1);
+  const weekRange = `${weeks[0].label} to ${weeks[weeks.length - 1].label} (weeks start Monday, IST)`;
 
   const KPIs = [
     {
-      key: 'pending',
-      icon: <RateReviewRounded />,
-      label: 'Captures to Review',
-      value: insights.pendingCaptures,
-      sub: 'awaiting manager review',
-      color: '#d97706',
-      bg: 'rgba(217,119,6,0.08)',
-      to: '/captures',
+      key: 'pending', icon: <RateReviewRounded />, label: 'Captures to Review',
+      value: fmtNum(insights.pendingCaptures), sub: 'waiting for a manager',
+      help: 'Captures whose status is "review". Rejected and still-uploading captures are not included.',
+      color: '#d97706', bg: 'rgba(217,119,6,0.08)', to: '/captures',
     },
     {
-      key: 'tours',
-      icon: <ViewInArRounded />,
-      label: 'Published Tours',
-      value: insights.publishedTours,
+      key: 'tours', icon: <ViewInArRounded />, label: 'Published Tours',
+      value: fmtNum(insights.publishedTours),
       sub: insights.tourSignOffBacklog > 0
-        ? `${insights.tourSignOffBacklog} awaiting sign-off`
-        : 'all signed off',
-      color: '#2563eb',
-      bg: 'rgba(37,99,235,0.08)',
-      to: '/tours',
+        ? `${fmtNum(insights.tourSignOffBacklog)} awaiting sign-off${insights.draftTours ? ` · ${fmtNum(insights.draftTours)} not published` : ''}`
+        : `all signed off${insights.draftTours ? ` · ${fmtNum(insights.draftTours)} not published` : ''}`,
+      help: 'Walkthrough tours that are live. "Not published" tours (draft, processing or in review) are not counted in the number.',
+      color: '#2563eb', bg: 'rgba(37,99,235,0.08)', to: '/tours',
     },
     {
-      key: 'pins',
-      icon: <PlaceRounded />,
-      label: 'Capture Points Done',
-      value: `${insights.pinCoverage}%`,
-      sub: `${insights.pinsWithCapture} of ${insights.pinsTotal} points captured`,
-      color: '#16a34a',
-      bg: 'rgba(22,163,74,0.08)',
-      to: '/floor-plans',
+      key: 'pins', icon: <PlaceRounded />, label: 'Capture Points Done',
+      value: fmtPct(insights.pinsTotal ? insights.pinCoverage : null),
+      sub: insights.pinsTotal ? `${fmtNum(insights.pinsWithCapture)} of ${fmtNum(insights.pinsTotal)} points have a capture` : 'no capture points yet',
+      help: 'Capture points (numbered pins on floor plans) that have at least one capture, out of all points.',
+      color: '#16a34a', bg: 'rgba(22,163,74,0.08)', to: '/floor-plans',
     },
     {
-      key: 'plans',
-      icon: <MapRounded />,
-      label: 'Floors Mapped',
-      value: `${insights.floorPlanCoverage}%`,
-      sub: `${insights.floorsMapped} of ${insights.floorsTotal} floors have plans`,
-      color: '#7c3aed',
-      bg: 'rgba(124,58,237,0.08)',
-      to: '/floor-plans',
+      key: 'plans', icon: <MapRounded />, label: 'Floors With a Plan',
+      value: fmtPct(insights.floorsTotal ? insights.floorPlanCoverage : null),
+      sub: `${fmtNum(insights.floorsMapped)} of ${fmtNum(insights.floorsTotal)} floors have a floor plan`,
+      help: 'Floors that have a floor plan uploaded. Floors without one cannot get capture points.',
+      color: '#7c3aed', bg: 'rgba(124,58,237,0.08)', to: '/floor-plans',
     },
     {
-      key: 'projects',
-      icon: <FolderRounded />,
-      label: 'Active Projects',
-      value: projectId === 'all' ? activeProjects.length : 1,
-      sub: `${insights.captureTotal} captures in view`,
-      color: '#0891b2',
-      bg: 'rgba(8,145,178,0.08)',
-      to: '/projects',
+      key: 'projects', icon: <FolderRounded />, label: projectId === 'all' ? 'Active Projects' : 'Project',
+      value: projectId === 'all' ? fmtNum(activeProjects.length) : (scoped.projects[0]?.status === 'active' ? 'Active' : (scoped.projects[0]?.status ?? '—')),
+      sub: `${fmtNum(insights.captureTotal)} captures · ${fmtNum(activity.last7Days)} in the last 7 days`,
+      help: 'Projects that are active and not in the recycle bin. Captures are counted for the projects in view.',
+      color: '#0891b2', bg: 'rgba(8,145,178,0.08)', to: '/projects',
     },
     {
-      key: 'progress',
-      icon: <InsightsRounded />,
-      label: 'Site Progress',
-      value: progressLoading ? '…' : `${insights.avgProgress}%`,
-      sub: progressLoading
-        ? 'loading floors…'
-        : `${insights.analyzedFloors} floors analyzed`,
-      color: '#c2410c',
-      bg: 'rgba(194,65,12,0.08)',
-      to: '/construction-progress',
+      key: 'progress', icon: <InsightsRounded />, label: 'Site Progress',
+      value: progressLoading ? '…' : progressError ? '—' : fmtPct(insights.avgProgress),
+      sub: progressLoading ? 'loading floors…'
+        : progressError ? 'could not load progress'
+          : insights.analyzedFloors
+            ? `average of ${fmtNum(insights.analyzedFloors)} analysed floors (latest report each)`
+            : 'no floor analysed yet',
+      help: 'Average finishing completion across floors, using each floor\'s latest analysis. Same figures as the Construction Progress page; floors never analysed are not counted.',
+      color: '#c2410c', bg: 'rgba(194,65,12,0.08)', to: '/construction-progress',
     },
   ];
+
+  const noData = !storeLoading && scoped.projects.length === 0;
 
   return (
     <Box sx={{
       maxWidth: 1080, mx: 'auto', p: 1,
       animation: `fadeIn ${motion.durationNormal} ${motion.easeOut}`,
-      '@keyframes fadeIn': {
-        from: { opacity: 0, transform: 'translateY(10px)' },
-        to: { opacity: 1, transform: 'translateY(0)' },
-      },
+      '@keyframes fadeIn': { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'translateY(0)' } },
     }}>
-      <Box sx={{ mb: { xs: 3.5, md: 4 } }}>
+      <Box sx={{ mb: { xs: 2.5, md: 3 } }}>
         <Box component={Link} to={overviewPath} sx={{
           display: 'inline-flex', alignItems: 'center', gap: 0.75, mb: 3,
           px: 1.25, py: 0.625, borderRadius: '8px',
@@ -561,12 +438,9 @@ export default function AnalyticsPage() {
         }}>
           <ArrowBackRounded sx={{ fontSize: 15 }} /> Overview
         </Box>
-        <Box sx={{
-          display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end',
-          justifyContent: 'space-between', gap: 2,
-        }}>
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', gap: 2 }}>
           <Box sx={{ minWidth: 0 }}>
-            <Typography sx={{
+            <Typography component="h1" sx={{
               fontFamily: '"Google Sans Flex","Google Sans",Inter,sans-serif',
               fontSize: { xs: '1.75rem', md: '2.25rem' }, fontWeight: 800,
               color: colors.textStrong, letterSpacing: '-0.05em', lineHeight: 1.05, mb: 0.5,
@@ -574,166 +448,228 @@ export default function AnalyticsPage() {
               Dashboard Analytics
             </Typography>
             <Typography sx={{ fontSize: '0.9375rem', color: colors.textMuted }}>
-              Live site insights — reviews, capture coverage, tours, and floor finishing progress.
+              Reviews, capture coverage, tours and finishing progress, for projects that are not in the recycle bin.
+            </Typography>
+            <Typography sx={{ fontSize: '0.75rem', color: colors.textSubdued, mt: 0.5 }}>
+              As of {formatAsOf(asOf)} · times shown in IST
             </Typography>
           </Box>
-          <Select
-            size="small"
-            value={projectId}
-            onChange={(e: SelectChangeEvent) => setProjectId(e.target.value)}
-            sx={{
-              minWidth: 180, borderRadius: '10px', backgroundColor: colors.card,
-              fontSize: '0.8125rem', fontWeight: 600,
-            }}
-          >
-            <MenuItem value="all">All projects</MenuItem>
-            {projects.filter(p => !p.archived).map(p => (
-              <MenuItem key={p.id} value={p.id}>{p.name}</MenuItem>
-            ))}
-          </Select>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+            <Select
+              size="small"
+              value={projectId}
+              onChange={(e: SelectChangeEvent) => setProjectId(e.target.value)}
+              inputProps={{ 'aria-label': 'Project filter' }}
+              sx={{ minWidth: 180, borderRadius: '10px', backgroundColor: colors.card, fontSize: '0.8125rem', fontWeight: 600 }}
+            >
+              <MenuItem value="all">All projects</MenuItem>
+              {liveProjects.map(p => <MenuItem key={p.id} value={p.id}>{p.name}</MenuItem>)}
+            </Select>
+            <Tooltip title="Reload progress figures">
+              <IconButton
+                aria-label="Refresh analytics"
+                onClick={() => { setReloadKey(k => k + 1); retryApiSnapshot(); }}
+                sx={{ border: `1.5px solid ${colors.borderLight}`, borderRadius: '10px', backgroundColor: colors.card }}
+              >
+                <RefreshRounded sx={{ fontSize: 18 }} />
+              </IconButton>
+            </Tooltip>
+          </Box>
         </Box>
       </Box>
 
-      <Box sx={{
-        display: 'grid', gridTemplateColumns: { xs: '1fr' }, gap: { xs: 1.25, md: 1.5 }, mb: 3,
-        '@media (min-width: 480px)': { gridTemplateColumns: 'repeat(2, 1fr)' },
-        '@media (min-width: 900px)': { gridTemplateColumns: 'repeat(3, 1fr)' },
-      }}>
-        {KPIs.map(({ key, ...k }) => <StatTile key={key} {...k} />)}
-      </Box>
+      {snapshotError && (
+        <Alert severity="error" sx={{ mb: 2, borderRadius: '12px' }}
+          action={<Button color="inherit" size="small" onClick={() => retryApiSnapshot()} sx={{ textTransform: 'none', fontWeight: 600 }}>Retry</Button>}>
+          Could not load the latest workspace data, so some numbers below may be out of date or empty. {snapshotError}
+        </Alert>
+      )}
+      {progressError && (
+        <Alert severity="warning" sx={{ mb: 2, borderRadius: '12px' }}
+          action={<Button color="inherit" size="small" onClick={() => setReloadKey(k => k + 1)} sx={{ textTransform: 'none', fontWeight: 600 }}>Retry</Button>}>
+          Could not load construction progress. Progress figures are hidden until it loads.
+        </Alert>
+      )}
 
-      <Grid container spacing={2.5} sx={{ mb: 2.5 }}>
-        <Grid size={{ xs: 12, md: 7 }}>
-          <Card
-            title="Capture Volume"
-            subtitle={captureHover ? captureHover.label : 'Last 8 weeks of site photos'}
-            right={
-              <Typography sx={{ fontSize: '1.25rem', fontWeight: 800, color: '#16a34a', letterSpacing: '-0.03em' }}>
-                {captureHover ? captureHover.displayValue : insights.captureTotal}
-                {!captureHover && (
-                  <Typography component="span" sx={{ fontSize: '0.8125rem', fontWeight: 600, color: colors.textMuted, ml: 0.5 }}>
-                    Total
-                  </Typography>
-                )}
-              </Typography>
-            }
-          >
-            <TrendLineChart
-              data={captureTrend}
-              maxValue={maxCapture}
-              height={168}
-              accent="#16a34a"
-              onHoverChange={setCaptureHover}
-            />
-          </Card>
-        </Grid>
-        <Grid size={{ xs: 12, md: 5 }}>
-          <Card
-            title="Tours Published"
-            subtitle={tourHover ? tourHover.label : 'Walkthroughs go-live trend'}
-            right={
-              <Typography sx={{ fontSize: '1.25rem', fontWeight: 800, color: colors.primary, letterSpacing: '-0.03em' }}>
-                {tourHover ? tourHover.displayValue : insights.publishedTours}
-              </Typography>
-            }
-          >
-            <TrendLineChart
-              data={tourTrend}
-              maxValue={maxTour}
-              height={168}
-              accent={colors.primary}
-              onHoverChange={setTourHover}
-            />
-          </Card>
-        </Grid>
-      </Grid>
+      {storeLoading && (
+        <Typography sx={{ fontSize: '0.8125rem', color: colors.textMuted, mb: 1.5 }}>Loading workspace data…</Typography>
+      )}
+      {noData ? (
+        <Card><EmptyNote title="No projects to analyse yet" body="Create a project and add floor plans and captures to see analytics here." /></Card>
+      ) : (<>
+        <SectionHeading title="At a glance" help="Counts for the projects in view. Hover a tile for exactly what it counts." />
+        <Box sx={{
+          display: 'grid', gridTemplateColumns: { xs: '1fr' }, gap: { xs: 1.25, md: 1.5 }, mb: 1,
+          '@media (min-width: 480px)': { gridTemplateColumns: 'repeat(2, 1fr)' },
+          '@media (min-width: 900px)': { gridTemplateColumns: 'repeat(3, 1fr)' },
+        }}>
+          {KPIs.map(({ key, help, ...k }) => (
+            <Tooltip key={key} title={help} placement="top" arrow enterDelay={300}>
+              <Box sx={{ minWidth: 0 }}><StatTile {...k} /></Box>
+            </Tooltip>
+          ))}
+        </Box>
 
-      <Box sx={{ mb: 2.5 }}>
-        <Card
-          title="Project Coverage"
-          subtitle="Average coverage across every floor of the project — a floor counts as the share of its capture points that have a capture (0% if not mapped yet)"
-          right={
-            <Box component={Link} to="/projects" sx={{
-              fontSize: '0.75rem', fontWeight: 700, color: colors.primary, textDecoration: 'none',
-              '&:hover': { textDecoration: 'underline' },
-            }}>
-              View projects
+        <SectionHeading title="Capture activity" help={`Photos captured per week. ${weekRange}`} />
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mb: 1.5 }}>
+          {[
+            { label: 'Today', value: activity.today },
+            { label: 'This week', value: activity.thisWeek },
+            { label: 'Last 7 days', value: activity.last7Days },
+          ].map(x => (
+            <Box key={x.label} sx={{ px: 1.5, py: 0.75, borderRadius: '10px', border: `1px solid ${colors.borderLight}`, backgroundColor: colors.card }}>
+              <Typography component="span" sx={{ fontSize: '0.8125rem', color: colors.textMuted }}>{x.label}: </Typography>
+              <Typography component="span" sx={{ fontSize: '0.875rem', fontWeight: 800, color: colors.textStrong }}>{fmtNum(x.value)}</Typography>
             </Box>
-          }
+          ))}
+        </Box>
+        <Grid container spacing={2.5} sx={{ mb: 1 }}>
+          <Grid size={{ xs: 12, md: 7 }}>
+            <Card
+              title="Captures per week"
+              subtitle={captureHover ? `Week of ${captureHover.label}` : 'Last 8 weeks'}
+              right={
+                <Typography sx={{ fontSize: '1.25rem', fontWeight: 800, color: '#16a34a', letterSpacing: '-0.03em' }}>
+                  {captureHover ? captureHover.displayValue : fmtNum(insights.captureTotal)}
+                  {!captureHover && (
+                    <Typography component="span" sx={{ fontSize: '0.8125rem', fontWeight: 600, color: colors.textMuted, ml: 0.5 }}>
+                      all time
+                    </Typography>
+                  )}
+                </Typography>
+              }
+            >
+              {insights.captureTotal === 0
+                ? <EmptyNote title="No captures yet" body="Captures uploaded from site will appear here." />
+                : <TrendLineChart data={captureSeries} maxValue={maxCapture} height={168} accent="#16a34a" onHoverChange={setCaptureHover} />}
+            </Card>
+          </Grid>
+          <Grid size={{ xs: 12, md: 5 }}>
+            <Card
+              title="Published tours per week"
+              subtitle={tourHover ? `Week of ${tourHover.label}` : 'By the week of the tour\'s capture (last 8 weeks)'}
+              right={
+                <Typography sx={{ fontSize: '1.25rem', fontWeight: 800, color: colors.primary, letterSpacing: '-0.03em' }}>
+                  {tourHover ? tourHover.displayValue : fmtNum(insights.publishedTours)}
+                </Typography>
+              }
+            >
+              {insights.publishedTours === 0
+                ? <EmptyNote title="No published tours yet" body="Tours appear here once they are published." />
+                : <TrendLineChart data={tourSeries} maxValue={maxTour} height={168} accent={colors.primary} onHoverChange={setTourHover} />}
+            </Card>
+          </Grid>
+        </Grid>
+
+        <SectionHeading
+          title="Coverage by project and tower"
+          help="Coverage = average over every floor of the share of its capture points that have a capture. A floor with no plan or no points counts as 0%."
+        />
+        <Card
+          right={<Box component={Link} to="/projects" sx={{ fontSize: '0.75rem', fontWeight: 700, color: colors.primary, textDecoration: 'none', '&:hover': { textDecoration: 'underline' } }}>View projects</Box>}
         >
-          {projectCoverage.length === 0 ? (
-            <Typography sx={{ fontSize: '0.875rem', color: colors.textMuted, py: 3, textAlign: 'center' }}>
-              No projects in this view yet.
-            </Typography>
+          {breakdown.length === 0 ? (
+            <EmptyNote title="No projects in this view" />
           ) : (
             <Box>
-              {projectCoverage.slice(0, 8).map(row => (
+              {breakdown.map(row => (
+                <Box key={row.id} sx={{ mb: 1.5 }}>
+                  <HorizontalBar
+                    label={row.name}
+                    valueLabel={`${row.coverage}% · ${fmtNum(row.floorsCaptured)}/${fmtNum(row.floors)} floors captured · ${fmtNum(row.captures)} captures · ${fmtNum(row.tours)} published tours`}
+                    pct={row.coverage}
+                    color="#2563eb"
+                    to={`/projects/${row.id}`}
+                  />
+                  {row.towers.map(t => (
+                    <Box key={t.towerId} sx={{ pl: 2 }}>
+                      <HorizontalBar
+                        label={t.name}
+                        valueLabel={`${t.coverage}% · ${fmtNum(t.floorsCaptured)}/${fmtNum(t.floors)} floors captured · ${fmtNum(t.floorsMapped)} with plan${t.analyzedFloors ? ` · progress ${fmtPct(t.avgProgress)}` : ''}`}
+                        pct={t.coverage}
+                        color="#60a5fa"
+                      />
+                    </Box>
+                  ))}
+                </Box>
+              ))}
+            </Box>
+          )}
+        </Card>
+
+        <SectionHeading title="Gaps to close" help="Floors that still need work, so nothing is missed." />
+        <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' } }}>
+          {[
+            { label: 'Floors without a floor plan', value: gaps.floorsWithoutPlan, to: '/floor-plans' },
+            { label: 'Floors with a plan but nothing captured', value: gaps.floorsWithPlanNoCapture, to: '/floor-plans' },
+            { label: 'Floors captured but not analysed', value: gaps.floorsCapturedNotAnalysed, to: '/construction-progress' },
+          ].map(g => (
+            <Box key={g.label} component={Link} to={g.to} sx={{
+              p: 2, borderRadius: '14px', border: `1px solid ${colors.borderLight}`, backgroundColor: colors.card,
+              textDecoration: 'none', '&:hover': { borderColor: colors.primary },
+            }}>
+              <Typography sx={{ fontSize: '1.5rem', fontWeight: 800, color: g.value > 0 ? '#d97706' : '#16a34a', lineHeight: 1 }}>
+                {progressLoading && g.to === '/construction-progress' ? '…' : fmtNum(g.value)}
+              </Typography>
+              <Typography sx={{ fontSize: '0.8125rem', color: colors.textMuted, mt: 0.5 }}>{g.label}</Typography>
+            </Box>
+          ))}
+        </Box>
+
+        <SectionHeading
+          title="Construction progress"
+          help="Latest analysis of each floor (same figures as the Construction Progress page). Gypsum and Punning are one activity; False Ceiling is not applicable and not counted."
+        />
+        <Card
+          title="Most complete floors"
+          subtitle={progressLoading
+            ? 'Loading floor finishing analysis…'
+            : `${fmtNum(insights.analyzedFloors)} of ${fmtNum(insights.capturedFloors)} floors with captures analysed${insights.avgProgress != null ? ` · average ${insights.avgProgress}% complete` : ''}`}
+          right={<Box component={Link} to="/construction-progress" sx={{ fontSize: '0.75rem', fontWeight: 700, color: colors.primary, textDecoration: 'none', '&:hover': { textDecoration: 'underline' } }}>Open progress</Box>}
+        >
+          {progressLoading ? (
+            <Typography sx={{ fontSize: '0.875rem', color: colors.textMuted, py: 2 }}>Loading…</Typography>
+          ) : progressError ? (
+            <EmptyNote title="Progress could not be loaded" body="Use the retry button above." />
+          ) : progressLeaders.length === 0 ? (
+            <EmptyNote title="No floors analysed yet" body="Run AI progress analysis on a floor to see finishing completion here." />
+          ) : (
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: { xs: 0, sm: 3 } }}>
+              {progressLeaders.map(floor => (
                 <HorizontalBar
-                  key={row.id}
-                  label={row.name}
-                  valueLabel={`${row.score}% · ${row.startedFloors}/${row.floors} floors started · ${row.captures} captures · ${row.tours} tours`}
-                  pct={row.score}
-                  color="#2563eb"
-                  to={`/projects/${row.id}`}
+                  key={floor.floorId}
+                  label={`${floor.projectName} · ${floor.towerName} · ${floor.floorName}`}
+                  valueLabel={fmtPct(floor.overallProgressPct)}
+                  pct={floor.overallProgressPct ?? 0}
+                  color={progressColor(floor.overallProgressPct ?? 0)}
+                  to={`/construction-progress/${floor.floorId}`}
                 />
               ))}
             </Box>
           )}
         </Card>
-      </Box>
 
-      <Card
-        title="Construction Progress"
-        subtitle={progressLoading
-          ? 'Loading floor finishing analysis…'
-          : `${insights.analyzedFloors} analyzed floors · average ${insights.avgProgress}% complete`}
-        right={
-          <Box component={Link} to="/construction-progress" sx={{
-            fontSize: '0.75rem', fontWeight: 700, color: colors.primary, textDecoration: 'none',
-            '&:hover': { textDecoration: 'underline' },
-          }}>
-            Open progress
-          </Box>
-        }
-      >
-        {progressLoading ? (
-          <Typography sx={{ fontSize: '0.875rem', color: colors.textMuted, py: 2 }}>Loading…</Typography>
-        ) : progressLeaders.length === 0 ? (
-          <Box sx={{ py: 2.5, textAlign: 'center' }}>
-            <Typography sx={{ fontSize: '0.875rem', fontWeight: 600, color: colors.textStrong, mb: 0.5 }}>
-              No floors analyzed yet
-            </Typography>
-            <Typography sx={{ fontSize: '0.8125rem', color: colors.textMuted }}>
-              Run AI progress analysis on a floor to see finishing completion here.
-            </Typography>
-          </Box>
-        ) : (
-          <Box sx={{
-            display: 'grid',
-            gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' },
-            gap: { xs: 0, sm: 3 },
-          }}>
-            {progressLeaders.map(floor => (
-              <HorizontalBar
-                key={floor.floorId}
-                label={`${floor.projectName} · ${floor.towerName} · ${floor.floorName}`}
-                valueLabel={`${Math.round(floor.overallProgressPct ?? 0)}%`}
-                pct={floor.overallProgressPct ?? 0}
-                color={
-                  (floor.overallProgressPct ?? 0) >= 80 ? '#16a34a'
-                    : (floor.overallProgressPct ?? 0) >= 40 ? '#d97706'
-                      : '#2563eb'
-                }
-                to={`/construction-progress/${floor.floorId}`}
-              />
-            ))}
-          </Box>
-        )}
-      </Card>
+        <SectionHeading title="Recent captures" help="The newest captures in view." />
+        <Card>
+          {recent.length === 0 ? (
+            <EmptyNote title="No captures yet" />
+          ) : recent.map(c => {
+            const ms = toMs(c.capturedAt || c.uploadedAt);
+            return (
+              <Box key={c.id} sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, py: 1, borderBottom: `1px solid ${colors.borderLight}`, '&:last-child': { borderBottom: 'none' } }}>
+                <Typography noWrap sx={{ fontSize: '0.8125rem', fontWeight: 600, color: colors.textStrong }}>
+                  {[c.projectName, c.towerName, c.floorLabel, c.roomName].filter(Boolean).join(' · ')}
+                </Typography>
+                <Typography sx={{ fontSize: '0.75rem', color: colors.textMuted, flexShrink: 0 }}>
+                  {ms !== null ? formatAsOf(ms) : '—'}
+                </Typography>
+              </Box>
+            );
+          })}
+        </Card>
+      </>)}
 
-      <Box sx={{
-        mt: 2.5, display: 'flex', flexWrap: 'wrap', gap: 1.25,
-      }}>
+      <Box sx={{ mt: 3, display: 'flex', flexWrap: 'wrap', gap: 1.25 }}>
         {[
           { label: 'Review captures', to: '/captures', icon: <CameraAltRounded sx={{ fontSize: 15 }} /> },
           { label: 'Publish tours', to: '/tours', icon: <ViewInArRounded sx={{ fontSize: 15 }} /> },
@@ -748,8 +684,7 @@ export default function AnalyticsPage() {
               display: 'inline-flex', alignItems: 'center', gap: 0.75,
               px: 1.5, py: 0.875, borderRadius: '10px',
               border: `1.5px solid ${colors.borderLight}`, backgroundColor: colors.card,
-              color: colors.textStrong, fontSize: '0.8125rem', fontWeight: 600,
-              textDecoration: 'none',
+              color: colors.textStrong, fontSize: '0.8125rem', fontWeight: 600, textDecoration: 'none',
               '&:hover': { borderColor: colors.primary, color: colors.primary, backgroundColor: colors.primarySoft },
             }}
           >

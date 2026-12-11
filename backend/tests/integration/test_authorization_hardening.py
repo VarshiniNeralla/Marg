@@ -698,6 +698,11 @@ class TestWorkflowRBAC:
         await mock_db.users.insert_one(
             _make_user_doc(mgr_id, ORG_ID, role="manager", email="mgr_pin_del@test.com", name="Site Manager")
         )
+        # a manager only reaches the project an admin assigned to them
+        await mock_db.user_projects.insert_one({
+            "org_id": ObjectId(ORG_ID) if ObjectId.is_valid(ORG_ID) else ORG_ID,
+            "user_id": ObjectId(mgr_id), "project_id": "p1", "project_role": "contributor", "is_active": True,
+        })
         await mock_db.capture_pins.insert_one({
             "_id": "pin_mgr_delete",
             "id": "pin_mgr_delete",

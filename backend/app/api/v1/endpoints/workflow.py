@@ -132,6 +132,133 @@ def _is_field_engineer(ctx: CallerContext) -> bool:
     return str(ctx.role or "") == "field_engineer"
 
 
+# ── Manager project scoping ──────────────────────────────────────────────────
+# A manager sees ONLY the project(s) an admin assigned to them (user_projects). Admins are unrestricted. A manager with
+# no assignment sees nothing. Applied centrally in _list / _list_all_for_snapshot / _get / _patch / _delete / _upsert
+# plus the by-id endpoints below, so a guessed capture / tour / floor id from another project is a 404.
+
+_PROJECT_FIELD_COLLECTIONS = {"towers", "captures", "tours", "floor_plans", "capture_pins", "defects", "audit_logs"}
+_SCOPED_COLLECTIONS = _PROJECT_FIELD_COLLECTIONS | {"projects", "floors", "flats", "rooms"}
+# Audit events are written by every role (often with no project), so they are only READ-scoped, never write-guarded.
+_WRITE_GUARDED_COLLECTIONS = _SCOPED_COLLECTIONS - {"audit_logs"}
+
+
+def _is_scoped_manager(ctx: CallerContext) -> bool:
+    return str(getattr(ctx, "role", "") or "") == "manager"
+
+
+async def _manager_project_ids(db: AsyncIOMotorDatabase, ctx: CallerContext) -> list[str] | None:
+    """None = unrestricted (not a manager). A list (possibly empty) = the only projects this manager may reach."""
+    if not _is_scoped_manager(ctx):
+        return None
+    cached = getattr(ctx, "_manager_scope_ids", None)
+    if cached is not None:
+        return cached
+    from app.services.rbac_service import RBACService
+
+    ids = await RBACService(db).get_accessible_project_ids(ctx.user_id, ctx.org_id, ctx.role)
+    ids = [str(i) for i in (ids or [])]
+    try:
+        setattr(ctx, "_manager_scope_ids", ids)
+    except Exception:  # a frozen context just means no per-request cache
+        pass
+    return ids
+
+
+def _id_strings_and_oids(ids: list[str]) -> list[Any]:
+    out: list[Any] = []
+    for i in ids:
+        out.append(i)
+        if ObjectId.is_valid(i):
+            out.append(ObjectId(i))
+    return out
+
+
+async def _manager_scope_filter(
+    db: AsyncIOMotorDatabase, ctx: CallerContext, collection: str,
+) -> dict[str, Any] | None:
+    """Mongo filter limiting `collection` to the manager's projects, or None when no restriction applies."""
+    project_ids = await _manager_project_ids(db, ctx)
+    if project_ids is None or collection not in _SCOPED_COLLECTIONS:
+        return None
+    if not project_ids:
+        return {"_id": {"$in": []}}  # no assignment: nothing
+    if collection == "projects":
+        return {"$or": [{"_id": {"$in": _id_strings_and_oids(project_ids)}}, {"id": {"$in": project_ids}}]}
+    if collection in _PROJECT_FIELD_COLLECTIONS and collection != "captures":
+        return {"projectId": {"$in": project_ids}}
+
+    base = {"orgId": ctx.org_id}
+    tower_ids = [str(d["_id"]) for d in await db["towers"].find({**base, "projectId": {"$in": project_ids}}, {"_id": 1}).to_list(length=None)]
+    if collection == "floors":
+        return {"towerId": {"$in": tower_ids}}
+    floor_ids = [str(d["_id"]) for d in await db["floors"].find({**base, "towerId": {"$in": tower_ids}}, {"_id": 1}).to_list(length=None)]
+    if collection == "flats":
+        return {"floorId": {"$in": floor_ids}}
+    flat_ids = [str(d["_id"]) for d in await db["flats"].find({**base, "floorId": {"$in": floor_ids}}, {"_id": 1}).to_list(length=None)]
+    room_scope = {"$or": [{"flatId": {"$in": flat_ids}}, {"floorId": {"$in": floor_ids}}]}
+    if collection == "rooms":
+        return room_scope
+    # captures: by project, or (older ones without a project) by a room inside the manager's projects
+    room_ids = [str(d["_id"]) for d in await db["rooms"].find({**base, **room_scope}, {"_id": 1}).to_list(length=None)]
+    return {"$or": [{"projectId": {"$in": project_ids}}, {"roomId": {"$in": room_ids}}]}
+
+
+def _and_query(query: dict[str, Any], scope: dict[str, Any] | None) -> dict[str, Any]:
+    return query if scope is None else {"$and": [query, scope]}
+
+
+async def _resolve_project_id(
+    db: AsyncIOMotorDatabase, ctx: CallerContext, collection: str, doc: dict[str, Any], _depth: int = 0,
+) -> str | None:
+    """The project a stored document belongs to, following tower / floor / flat / room links when it has no projectId."""
+    if collection == "projects":
+        return str(doc.get("id") or doc.get("_id") or "") or None
+    pid = doc.get("projectId") or doc.get("project_id")
+    if pid:
+        return str(pid)
+    if _depth >= 5:
+        return None
+    for field, parent_collection in (("towerId", "towers"), ("floorId", "floors"), ("flatId", "flats"), ("roomId", "rooms")):
+        ref = doc.get(field)
+        if not ref:
+            continue
+        parent = await db[parent_collection].find_one({"_id": _id_filter(str(ref)), "orgId": ctx.org_id})
+        if parent:
+            return await _resolve_project_id(db, ctx, parent_collection, parent, _depth + 1)
+    return None
+
+
+async def _assert_doc_in_scope(
+    db: AsyncIOMotorDatabase, ctx: CallerContext, collection: str, doc: dict[str, Any], label: str | None = None,
+) -> None:
+    """A manager reaching a document of another project gets the same 404 as a missing one (no existence leak)."""
+    project_ids = await _manager_project_ids(db, ctx)
+    if project_ids is None:
+        return
+    pid = await _resolve_project_id(db, ctx, collection, doc)
+    if not pid or pid not in project_ids:
+        raise NotFoundException(label or collection.rstrip("s").replace("_", " "), str(doc.get("id") or doc.get("_id") or ""))
+
+
+async def _assert_project_id_in_scope(db: AsyncIOMotorDatabase, ctx: CallerContext, project_id: str | None) -> None:
+    project_ids = await _manager_project_ids(db, ctx)
+    if project_ids is None:
+        return
+    if not project_id or str(project_id) not in project_ids:
+        raise NotFoundException("project", str(project_id or ""))
+
+
+async def _assert_id_in_scope(db: AsyncIOMotorDatabase, ctx: CallerContext, collection: str, entity_id: str) -> None:
+    """By-id guard for endpoints that take a floor / floor-plan / pin / tower id. A missing document is left to the
+    endpoint's own 404; an existing one in another project is refused."""
+    if await _manager_project_ids(db, ctx) is None:
+        return
+    doc = await db[collection].find_one({"_id": _id_filter(entity_id), "orgId": ctx.org_id})
+    if doc:
+        await _assert_doc_in_scope(db, ctx, collection, doc)
+
+
 def _own_captures_filter(ctx: CallerContext, display_name: str | None = None) -> dict[str, Any] | None:
     """Field engineers only receive their own capture documents.
 
@@ -1099,6 +1226,7 @@ async def _list(
     sort: Optional[list[tuple[str, int]]] = None,
 ) -> dict[str, Any]:
     query: dict[str, Any] = {"orgId": ctx.org_id, **(extra_filter or {})}
+    query = _and_query(query, await _manager_scope_filter(db, ctx, collection))
     total = await db[collection].count_documents(query)
     cursor = db[collection].find(query).skip(skip).limit(limit)
     cursor = cursor.sort(sort or [("createdAt", -1)])
@@ -1110,6 +1238,8 @@ async def _get(db: AsyncIOMotorDatabase, collection: str, id: str, ctx: CallerCo
     doc = await db[collection].find_one({"_id": _id_filter(id), "orgId": ctx.org_id})
     if not doc:
         raise NotFoundException(collection.rstrip("s").replace("_", " "), id)
+    if collection in _SCOPED_COLLECTIONS:
+        await _assert_doc_in_scope(db, ctx, collection, doc)
     return _serialise(doc)
 
 
@@ -1121,6 +1251,11 @@ async def _upsert(
     id: Optional[str] = None,
 ) -> dict[str, Any]:
     doc = _with_tenant(payload, ctx, id)
+    if collection in _WRITE_GUARDED_COLLECTIONS and await _manager_project_ids(db, ctx) is not None:
+        existing = await db[collection].find_one({"_id": doc["_id"], "orgId": ctx.org_id})
+        if existing:
+            await _assert_doc_in_scope(db, ctx, collection, existing)
+        await _assert_doc_in_scope(db, ctx, collection, doc)
     await db[collection].replace_one({"_id": doc["_id"], "orgId": ctx.org_id}, doc, upsert=True)
     return _serialise(doc)
 
@@ -1226,6 +1361,10 @@ async def _patch(
             if key in _CAPTURE_MEDIA_URL_FIELDS and update[key] is None:
                 update.pop(key)
     update["updatedAt"] = _now()
+    if collection in _WRITE_GUARDED_COLLECTIONS and await _manager_project_ids(db, ctx) is not None:
+        current = await db[collection].find_one({"_id": _id_filter(id), "orgId": ctx.org_id})
+        if current:
+            await _assert_doc_in_scope(db, ctx, collection, current)
     result = await db[collection].find_one_and_update(
         {"_id": _id_filter(id), "orgId": ctx.org_id},
         {"$set": update},
@@ -1252,6 +1391,10 @@ async def _archive_captures(
 
 
 async def _delete(db: AsyncIOMotorDatabase, collection: str, id: str, ctx: CallerContext) -> None:
+    if collection in _WRITE_GUARDED_COLLECTIONS and await _manager_project_ids(db, ctx) is not None:
+        current = await db[collection].find_one({"_id": _id_filter(id), "orgId": ctx.org_id})
+        if current:
+            await _assert_doc_in_scope(db, ctx, collection, current)
     result = await db[collection].delete_one({"_id": _id_filter(id), "orgId": ctx.org_id})
     if result.deleted_count == 0:
         raise NotFoundException(collection.rstrip("s").replace("_", " "), id)
@@ -1275,6 +1418,7 @@ async def _list_all_for_snapshot(
     (114 → 82 → 48) with no user deletes.
     """
     query: dict[str, Any] = {"orgId": ctx.org_id, **(extra_filter or {})}
+    query = _and_query(query, await _manager_scope_filter(db, ctx, collection))
     if sort:
         # A caller asked for a specific database order: keep the paged read for it.
         items: list[dict[str, Any]] = []
@@ -1977,6 +2121,7 @@ async def get_tour(tour_id: str, ctx: CallerContext, db: DB):
     doc = await db["tours"].find_one({"_id": _id_filter(tour_id), "orgId": ctx.org_id})
     if not doc:
         raise NotFoundException("tour", tour_id)
+    await _assert_doc_in_scope(db, ctx, "tours", doc)
     if _is_field_engineer(ctx):
         name = await _resolve_user_display_name(db, ctx.user_id)
         _assert_can_access_tour(ctx, doc, name)
@@ -2155,6 +2300,7 @@ async def delete_floor_plan(floor_plan_id: str, ctx: CallerContext, db: DB, _=De
     plan = await db["floor_plans"].find_one({"_id": _id_filter(floor_plan_id), "orgId": ctx.org_id})
     if not plan:
         return success_response(message="Floor plan already deleted")
+    await _assert_doc_in_scope(db, ctx, "floor_plans", plan)
     # Recycle bin: keep a full copy BEFORE deleting. The plan image stays until the bin entry is purged, so the plan
     # can be restored with its picture. If the copy cannot be stored, the delete does not happen.
     await recycle_bin.archive(
@@ -2385,6 +2531,7 @@ async def list_capture_pins(floor_plan_id: str, ctx: CallerContext, db: DB):
 # field engineers may click existing points and upload, never remove them.
 @router.post("/floor-plans/{floor_plan_id}/pins", status_code=status.HTTP_201_CREATED, summary="Create capture pin")
 async def create_capture_pin(floor_plan_id: str, payload: dict[str, Any], ctx: CallerContext, db: DB, _=Depends(require_permission("captures", "create"))):
+    await _assert_id_in_scope(db, ctx, "floor_plans", floor_plan_id)
     payload.setdefault("floorPlanId", floor_plan_id)
     # Free-place pins without labels inherit nearest predefined flat/room.
     is_predefined = bool(payload.get("isPredefined"))
@@ -2432,6 +2579,7 @@ async def update_capture_pin(pin_id: str, payload: dict[str, Any], ctx: CallerCo
     # captureIds is a timeline. Blind $set from a stale/short client write used to
     # wipe older visits (Compare / timeline disappeared after re-capture). Never
     # drop an id that still has a live capture document.
+    await _assert_id_in_scope(db, ctx, "capture_pins", pin_id)
     body = dict(payload)
     incoming_ids = body.pop("captureIds", None)
     if incoming_ids is None:
@@ -2524,6 +2672,7 @@ async def delete_capture_pin(pin_id: str, ctx: CallerContext, db: DB, _=Depends(
     pin = await db["capture_pins"].find_one({"_id": _id_filter(pin_id), "orgId": ctx.org_id})
     if not pin:
         return success_response(message="Capture pin already deleted")
+    await _assert_doc_in_scope(db, ctx, "capture_pins", pin)
     floor_plan_id = str(pin.get("floorPlanId") or pin.get("floor_plan_id") or "")
     capture_ids = [
         cid for cid in (pin.get("captureIds") or pin.get("capture_ids") or [])
@@ -2598,6 +2747,7 @@ async def create_predefined_pin(
     db: DB,
     _=Depends(require_permission("floorPlans", "edit")),
 ):
+    await _assert_id_in_scope(db, ctx, "floor_plans", floor_plan_id)
     try:
         data = await PredefinedPinsService(db).create_predefined_pin(
             org_id=ctx.org_id,
@@ -2622,6 +2772,7 @@ async def patch_predefined_pin(
     db: DB,
     _=Depends(require_permission("floorPlans", "edit")),
 ):
+    await _assert_id_in_scope(db, ctx, "floor_plans", floor_plan_id)
     try:
         data = await PredefinedPinsService(db).update_predefined_pin(
             org_id=ctx.org_id,
@@ -2646,6 +2797,7 @@ async def delete_predefined_pin(
     force: bool = Query(False),
     _=Depends(require_permission("floorPlans", "edit")),
 ):
+    await _assert_id_in_scope(db, ctx, "floor_plans", floor_plan_id)
     try:
         await PredefinedPinsService(db).delete_predefined_pin(
             org_id=ctx.org_id,
@@ -2669,6 +2821,7 @@ async def set_pins_visibility(
     db: DB,
     _=Depends(require_permission("floorPlans", "edit")),
 ):
+    await _assert_id_in_scope(db, ctx, "floor_plans", floor_plan_id)
     visible = payload.get("visible")
     if visible is None:
         visible = payload.get("pinsVisible")
@@ -2699,6 +2852,8 @@ async def copy_pins_from_floor(
     source_floor_id = str(payload.get("sourceFloorId") or payload.get("source_floor_id") or "").strip()
     if not source_floor_id:
         raise ValidationException("sourceFloorId is required")
+    await _assert_id_in_scope(db, ctx, "floors", floor_id)
+    await _assert_id_in_scope(db, ctx, "floors", source_floor_id)
     target_floor_plan_id = str(
         payload.get("targetFloorPlanId") or payload.get("target_floor_plan_id") or ""
     ).strip() or None
@@ -2770,6 +2925,8 @@ async def import_tower_layout(
         raise NotFoundException("tower", target_tower_id)
     if not source:
         raise NotFoundException("tower", source_tower_id)
+    await _assert_doc_in_scope(db, ctx, "towers", target)
+    await _assert_doc_in_scope(db, ctx, "towers", source)
     project_id = str(target.get("projectId") or "")
     if project_id and str(source.get("projectId") or "") not in ("", project_id):
         raise ValidationException("Towers can only be imported from the same project")
@@ -2938,6 +3095,8 @@ async def bulk_copy_pins_to_floors(
         raise ValidationException("Choose at least one floor to copy the points to")
     if len(target_ids) > 25:
         raise ValidationException("Copy to at most 25 floors per request")
+    for _fid in [source_floor_id, *target_ids]:
+        await _assert_id_in_scope(db, ctx, "floors", _fid)
 
     pins_service = PredefinedPinsService(db)
     created_by = getattr(ctx, "user_id", None) or getattr(ctx, "email", None)

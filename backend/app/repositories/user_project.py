@@ -97,10 +97,14 @@ class UserProjectRepository(BaseRepository[UserProjectDocument]):
         Used by project-list endpoints to filter visible projects for non-admin users.
         Deliberately returns only string IDs — not full documents — for speed.
         """
+        # Ids are stored as ObjectId by some code paths and as plain strings by others: match both.
+        def _variants(value: str) -> list:
+            return [value, ObjectId(value)] if ObjectId.is_valid(value) else [value]
+
         cursor = self._collection.find(
             {
-                "org_id": ObjectId(org_id) if ObjectId.is_valid(org_id) else org_id,
-                "user_id": ObjectId(user_id) if ObjectId.is_valid(user_id) else user_id,
+                "org_id": {"$in": _variants(org_id)},
+                "user_id": {"$in": _variants(user_id)},
                 "is_active": True,
             },
             {"project_id": 1},

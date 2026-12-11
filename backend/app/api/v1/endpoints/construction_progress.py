@@ -27,6 +27,17 @@ async def _assert_floor_access(ctx: CallerContext, db: DB, service: Construction
         raise ForbiddenException("You do not have access to this floor's project")
 
 
+async def _scoped_floor_ids(ctx: CallerContext, db: DB) -> list[str] | None:
+    """None for admins; for a project-scoped manager the ids of every floor inside their projects (may be empty)."""
+    accessible = await RBACService(db).get_accessible_project_ids(ctx.user_id, ctx.org_id, ctx.role)
+    if accessible is None:
+        return None
+    towers = await db["towers"].find({"orgId": ctx.org_id, "projectId": {"$in": list(accessible)}}, {"_id": 1, "id": 1}).to_list(length=None)
+    tower_ids = list({str(t.get("id") or t["_id"]) for t in towers} | {str(t["_id"]) for t in towers})
+    floors = await db["floors"].find({"orgId": ctx.org_id, "towerId": {"$in": tower_ids}}, {"_id": 1, "id": 1}).to_list(length=None)
+    return list({str(f["_id"]) for f in floors} | {str(f["id"]) for f in floors if f.get("id")})
+
+
 async def _assert_project_access(ctx: CallerContext, db: DB, project_id: str) -> None:
     """Project-level RBAC boundary (same rule as the floor routes and Drishti): a project-scoped
     manager / field engineer only reaches projects they are assigned to; archived projects do not exist."""
@@ -431,6 +442,7 @@ async def create_progress_review(
     db: DB,
     _manager_or_admin: ManagerOrAdminUser,
 ):
+    await _assert_floor_access(ctx, db, ConstructionProgressService(db), body.floorId)
     if body.roomCorrect not in ("yes", "no"):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="roomCorrect must be yes|no")
     if body.progressVerdict not in ("correct", "mostly_correct", "wrong"):
@@ -487,7 +499,11 @@ async def list_progress_reviews(
     snapshot_id: str | None = Query(None, alias="snapshotId"),
 ):
     service = ConstructionProgressReviewService(db)
-    reviews = await service.list_reviews(org_id=ctx.org_id, floor_id=floor_id, snapshot_id=snapshot_id)
+    if floor_id:
+        await _assert_floor_access(ctx, db, ConstructionProgressService(db), floor_id)
+    reviews = await service.list_reviews(
+        org_id=ctx.org_id, floor_id=floor_id, snapshot_id=snapshot_id, floor_ids=await _scoped_floor_ids(ctx, db),
+    )
     return success_response(data=reviews)
 
 
@@ -504,7 +520,11 @@ async def export_progress_reviews(
 
     from app.services.construction_progress_review_service import rows_to_csv
 
-    rows = await ConstructionProgressReviewService(db).export_rows(org_id=ctx.org_id, floor_id=floor_id)
+    if floor_id:
+        await _assert_floor_access(ctx, db, ConstructionProgressService(db), floor_id)
+    rows = await ConstructionProgressReviewService(db).export_rows(
+        org_id=ctx.org_id, floor_id=floor_id, floor_ids=await _scoped_floor_ids(ctx, db),
+    )
     if format == "csv":
         return Response(
             content=rows_to_csv(rows), media_type="text/csv",
@@ -521,5 +541,7 @@ async def summarize_progress_reviews(
     floor_id: str | None = Query(None, alias="floorId"),
 ):
     service = ConstructionProgressReviewService(db)
-    summary = await service.summary(org_id=ctx.org_id, floor_id=floor_id)
+    if floor_id:
+        await _assert_floor_access(ctx, db, ConstructionProgressService(db), floor_id)
+    summary = await service.summary(org_id=ctx.org_id, floor_id=floor_id, floor_ids=await _scoped_floor_ids(ctx, db))
     return success_response(data=summary)

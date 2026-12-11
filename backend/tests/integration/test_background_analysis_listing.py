@@ -60,20 +60,20 @@ async def test_admin_sees_every_background_analysis_in_their_org_and_none_from_o
 
 
 @pytest.mark.asyncio
-async def test_manager_sees_every_floor_of_the_organisation_assigned_or_not(client, world):
+async def test_manager_sees_only_floors_of_the_assigned_project(client, world):
     token = make_access_token(MANAGER_ID, ORG_ID, role="manager")
     resp = await client.get(URL, headers=auth_headers(token))
     assert resp.status_code == 200
-    assert sorted(j["jobId"] for j in resp.json()["data"]) == ["job-a", "job-b"]  # p2 is not assigned: still listed
+    assert sorted(j["jobId"] for j in resp.json()["data"]) == ["job-a"]  # p2 is not assigned: hidden
 
 
 @pytest.mark.asyncio
-async def test_manager_with_no_project_assignments_still_sees_the_whole_organisation(client, world):
+async def test_manager_with_no_project_assignments_sees_nothing(client, world):
     await world.user_projects.delete_many({})
     token = make_access_token(MANAGER_ID, ORG_ID, role="manager")
     resp = await client.get(URL, headers=auth_headers(token))
     assert resp.status_code == 200
-    assert sorted(j["jobId"] for j in resp.json()["data"]) == ["job-a", "job-b"]  # never another organisation's job
+    assert resp.json()["data"] == []  # fail closed: no site chosen, nothing shown
 
 
 @pytest.mark.asyncio

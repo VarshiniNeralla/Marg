@@ -396,20 +396,27 @@ class ConstructionProgressReviewService:
         org_id: str,
         floor_id: str | None = None,
         snapshot_id: str | None = None,
+        floor_ids: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         query: dict[str, Any] = {"orgId": org_id}
         if floor_id:
             query["floorId"] = floor_id
+        elif floor_ids is not None:  # project-scoped caller: only reviews of floors inside their projects
+            query["floorId"] = {"$in": list(floor_ids)}
         if snapshot_id:
             query["snapshotId"] = snapshot_id
         cursor = self._db[_COLLECTION].find(query).sort("createdAt", -1)
         docs = await cursor.to_list(length=5_000)
         return [_serialize_review(d) for d in docs]
 
-    async def export_rows(self, *, org_id: str, floor_id: str | None = None) -> list[dict[str, Any]]:
+    async def export_rows(
+        self, *, org_id: str, floor_id: str | None = None, floor_ids: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
         query: dict[str, Any] = {"orgId": org_id}
         if floor_id:
             query["floorId"] = floor_id
+        elif floor_ids is not None:
+            query["floorId"] = {"$in": list(floor_ids)}
         docs = await self._db[_COLLECTION].find(query).sort("createdAt", 1).to_list(length=20_000)
         return review_export_rows(docs)
 
@@ -418,11 +425,14 @@ class ConstructionProgressReviewService:
         *,
         org_id: str,
         floor_id: str | None = None,
+        floor_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         """Accuracy aggregates grouped by promptVersion / rigVersion — never pooled."""
         query: dict[str, Any] = {"orgId": org_id}
         if floor_id:
             query["floorId"] = floor_id
+        elif floor_ids is not None:
+            query["floorId"] = {"$in": list(floor_ids)}
         docs = await self._db[_COLLECTION].find(query).to_list(length=10_000)
 
         groups: dict[tuple[str, Any], list[dict[str, Any]]] = {}
