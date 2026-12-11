@@ -131,7 +131,7 @@ class ConstructionProgressProjectService:
             return []
         floors = await self._db["floors"].find(
             {"orgId": org_id, "towerId": {"$in": list(tower_by_id)}}
-        ).to_list(length=5000)
+        ).to_list(length=None)
         rows = []
         for f in floors:
             tower = tower_by_id.get(str(f.get("towerId")), {})
@@ -157,9 +157,12 @@ class ConstructionProgressProjectService:
         counts: dict[str, int] = {fid: 0 for fid in floor_ids}
         if not floor_ids:
             return counts
+        # Read EVERY pin of these floors. This used to stop at 20000: a project with ~280 floors has more pins than
+        # that, so floors past the cut-off looked photo-less and could not be analysed ("no floors with photos").
         pins = await self._db["capture_pins"].find(
-            {"orgId": org_id, "floorId": {"$in": list(floor_ids)}}
-        ).to_list(length=20000)
+            {"orgId": org_id, "floorId": {"$in": list(floor_ids)}},
+            {"floorId": 1, "roomId": 1, "room_id": 1, "captureIds": 1, "capture_ids": 1},
+        ).to_list(length=None)
         ids_by_floor: dict[str, set[str]] = defaultdict(set)
         floors_by_room: dict[str, set[str]] = defaultdict(set)
         for pin in pins:

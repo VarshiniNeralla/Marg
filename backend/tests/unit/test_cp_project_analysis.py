@@ -445,3 +445,57 @@ async def test_background_list_has_running_and_recent_runs_only_for_this_org(db,
     assert "old" not in ids and "other-org" not in ids
     one = next(j for j in listed if j["jobId"] == "recent")
     assert one["projectName"] == "Project Two" and one["state"] == STATE_COMPLETED
+
+
+class _CappedCursor:
+    """mongomock ignores to_list(length=N); a real server stops after N documents. Mimic the real behaviour."""
+
+    def __init__(self, cursor):
+        self._cursor = cursor
+
+    async def to_list(self, length=None):
+        docs = await self._cursor.to_list(length=None)
+        return docs if length is None else docs[:length]
+
+    def __aiter__(self):
+        return self._cursor.__aiter__()
+
+
+class _CappedCollection:
+    def __init__(self, coll):
+        self._coll = coll
+
+    def find(self, *args, **kwargs):
+        return _CappedCursor(self._coll.find(*args, **kwargs))
+
+    def __getattr__(self, name):
+        return getattr(self._coll, name)
+
+
+class _HonoursCap:
+    def __init__(self, db):
+        self._db = db
+
+    def __getitem__(self, name):
+        return _CappedCollection(self._db[name])
+
+
+@pytest.mark.asyncio
+async def test_floors_past_twenty_thousand_pins_still_count_as_having_photos(db):
+    """A big project has more than 20000 pins. Floors whose pins come after that point must still count as photographed,
+    otherwise ticking them in the picker fails with 'no floors with photos'."""
+    await db["projects"].insert_one({"_id": "pbig", "orgId": ORG, "name": "Big"})
+    await db["towers"].insert_one({"_id": "tbig", "orgId": ORG, "projectId": "pbig", "name": "Tower Big"})
+    await db["floors"].insert_many([
+        {"_id": "fa", "orgId": ORG, "towerId": "tbig", "label": "Floor 1"},
+        {"_id": "fb", "orgId": ORG, "towerId": "tbig", "label": "Floor 2"},
+    ])
+    # 20050 pins on floor fa with no captures, then one real photographed pin on fb.
+    await db["capture_pins"].insert_many(
+        [{"_id": f"filler-{i}", "orgId": ORG, "floorId": "fa", "captureIds": []} for i in range(20050)]
+    )
+    await db["captures"].insert_one({"_id": "cap-fb", "orgId": ORG})
+    await db["capture_pins"].insert_one({"_id": "pin-fb", "orgId": ORG, "floorId": "fb", "captureIds": ["cap-fb"]})
+    with_photos, without = await ConstructionProgressProjectService(_HonoursCap(db)).floors_with_photos(ORG, "pbig")
+    assert [f["floorId"] for f in with_photos] == ["fb"]
+    assert [f["floorId"] for f in without] == ["fa"]

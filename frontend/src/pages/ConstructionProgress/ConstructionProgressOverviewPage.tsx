@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, Box, Typography, CircularProgress, Select, MenuItem, IconButton, Modal, Button, Collapse, LinearProgress } from '@mui/material';
-import { InsightsRounded, ChevronRightRounded, HourglassEmptyRounded, FolderOpenRounded, DeleteOutlineRounded, ExpandMoreRounded, PlayArrowRounded } from '@mui/icons-material';
+import { Alert, Box, Typography, CircularProgress, Select, MenuItem, Modal, Button, LinearProgress } from '@mui/material';
+import { InsightsRounded, ChevronRightRounded, HourglassEmptyRounded, FolderOpenRounded, PlayArrowRounded } from '@mui/icons-material';
 import { Link, useNavigate } from 'react-router-dom';
 import FloorPicker from './FloorPicker';
+import ReportsByProject from './ReportsByProject';
 import AnalysisSourcePicker from '@/features/analysisSource/AnalysisSourcePicker';
 import { DEFAULT_ANALYSIS_SOURCE, type AnalysisSource } from '@/utils/analysisSource';
 import { colors, motion } from '@theme/tokens';
-import { formatDate } from '@/utils/dateFormat';
 import { groupReports } from '@/utils/reportGroups';
 import { isRunActive, runLabel, runPct } from '@/utils/projectAnalysis';
 import { useProjectAnalyzeStatus } from '@/hooks/useProjectAnalysis';
@@ -27,19 +27,6 @@ const P = {
   white: '#ffffff',
   bg: '#f7f8fa',
 };
-
-function progressColor(pct: number | null): string {
-  if (pct == null) return P.subtle;
-  if (pct >= 75) return colors.success;
-  if (pct >= 40) return colors.warning;
-  return colors.danger;
-}
-
-function formatLastInspection(value: string | null): string {
-  if (!value) return 'Not yet inspected';
-  const formatted = formatDate(value);
-  return formatted === '—' ? 'Not yet inspected' : formatted;
-}
 
 function SelectorStep({
   icon,
@@ -136,135 +123,41 @@ function DeleteConfirmModal({
   );
 }
 
-function FloorCard({ floor, onDelete }: { floor: FloorSummary; onDelete?: (floor: FloorSummary) => void }) {
-  const pct = floor.overallProgressPct;
-  return (
-    <Box
-      sx={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 2,
-        p: 2,
-        borderRadius: '14px',
-        backgroundColor: P.white,
-        border: `1.5px solid ${P.border}`,
-        transition: `all ${motion.durationFast}`,
-        '&:hover': {
-          borderColor: colors.primary,
-          boxShadow: '0 8px 24px rgba(37,99,235,0.08)',
-        },
-      }}
-    >
-      <Box
-        component={Link}
-        to={`/construction-progress/${floor.floorId}`}
-        sx={{ display: 'flex', alignItems: 'center', gap: 2, flex: 1, minWidth: 0, textDecoration: 'none' }}
-      >
-        <Box
-          sx={{
-            width: 56,
-            height: 56,
-            borderRadius: '50%',
-            flexShrink: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            border: `3px solid ${progressColor(pct)}`,
-            backgroundColor: `${progressColor(pct)}0f`,
-          }}
-        >
-          <Typography sx={{ fontSize: '0.9375rem', fontWeight: 800, color: progressColor(pct) }}>
-            {pct != null ? `${Math.round(pct)}%` : '—'}
-          </Typography>
-        </Box>
-
-        <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, minWidth: 0 }}>
-            <Typography sx={{ fontSize: '0.9375rem', fontWeight: 700, color: P.strong }} noWrap>
-              {floorHeading(floor) || 'Floor'}
-            </Typography>
-            {floor.analyzed && (
-              <Box
-                sx={{
-                  px: 0.875, py: 0.0625, borderRadius: '5px', flexShrink: 0,
-                  backgroundColor: floor.overallStatus === 'completed' ? colors.successBg : colors.warningBg,
-                }}
-              >
-                <Typography sx={{
-                  fontSize: '0.625rem', fontWeight: 700,
-                  color: floor.overallStatus === 'completed' ? colors.success : colors.warning,
-                }}>
-                  {floor.overallStatus === 'completed' ? 'Completed' : 'In Progress'}
-                </Typography>
-              </Box>
-            )}
-          </Box>
-          <Typography sx={{ fontSize: '0.75rem', color: P.subtle, mt: 0.25 }} noWrap>
-            {floor.analyzed ? formatLastInspection(floor.lastInspection) : 'Not analyzed yet'}
-          </Typography>
-        </Box>
-
-        <Button
-          variant="outlined"
-          size="small"
-          endIcon={<ChevronRightRounded sx={{ fontSize: 18 }} />}
-          data-testid="open-report"
-          sx={{ textTransform: 'none', fontWeight: 700, borderRadius: '8px', flexShrink: 0 }}
-        >
-          Open
-        </Button>
-      </Box>
-
-      {floor.analyzed && onDelete && (
-        <IconButton
-          size="small"
-          onClick={e => { e.preventDefault(); e.stopPropagation(); onDelete(floor); }}
-          sx={{ color: P.subtle, flexShrink: 0, '&:hover': { color: colors.danger, backgroundColor: `${colors.danger}0f` } }}
-          aria-label="Delete progress reports"
-        >
-          <DeleteOutlineRounded sx={{ fontSize: 19 }} />
-        </IconButton>
-      )}
-    </Box>
-  );
-}
-
+/** Live status while an analysis is running; disappears when it ends (a toast tells how it went). */
 function RunStatusPanel({ projectId, onFinished }: { projectId: string; onFinished: () => void }) {
   const statusQ = useProjectAnalyzeStatus(projectId);
   const run = statusQ.data ?? null;
   const active = isRunActive(run?.state);
   const wasActive = React.useRef(false);
 
-  // When a run that was in flight finishes, reload the report list once.
+  // When a run that was in flight finishes: say how it went once, and reload the report list.
   useEffect(() => {
-    if (active) wasActive.current = true;
-    else if (wasActive.current && run) { wasActive.current = false; onFinished(); }
+    if (active) { wasActive.current = true; return; }
+    if (wasActive.current && run) {
+      wasActive.current = false;
+      const failed = run.floorsFailed ?? 0;
+      if (run.state === 'failed') toast.error('The analysis failed.');
+      else if (failed > 0) toast.warning(`Analysis finished: ${run.floorsDone} floor(s) analysed, ${failed} failed.`);
+      else toast.success(`Analysis finished: ${run.floorsDone} floor${run.floorsDone === 1 ? '' : 's'} analysed.`);
+      onFinished();
+    }
   }, [active, run, onFinished]);
 
-  if (!run) return null;
-  const done = run.state === 'completed' || run.state === 'partial' || run.state === 'failed';
-  const failed = run.state === 'failed' || (run.floorsFailed ?? 0) > 0;
-  const accent = active ? colors.primary : failed ? colors.warning : colors.success;
-  const when = formatLastInspection(run.finishedAt ?? run.startedAt ?? null);
+  if (!run || !active) return null;
 
   return (
     <Box
       data-testid="run-status"
-      sx={{ p: 2.5, mb: 3, borderRadius: '14px', border: `1.5px solid ${accent}55`, backgroundColor: `${accent}0d` }}
+      sx={{ p: 2.5, mb: 3, borderRadius: '14px', border: `1.5px solid ${colors.primary}55`, backgroundColor: `${colors.primary}0d` }}
     >
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 1, flexWrap: 'wrap' }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-          {active && <CircularProgress size={16} sx={{ color: accent }} />}
-          <Typography sx={{ fontSize: '0.9375rem', fontWeight: 700, color: P.strong }}>
-            {active ? 'Analysis running' : done ? 'Last analysis' : 'Analysis'}
-          </Typography>
+          <CircularProgress size={16} sx={{ color: colors.primary }} />
+          <Typography sx={{ fontSize: '0.9375rem', fontWeight: 700, color: P.strong }}>Analysis running</Typography>
         </Box>
         <Typography sx={{ fontSize: '0.8125rem', fontWeight: 700, color: P.strong }}>{runPct(run)}%</Typography>
       </Box>
-      <Typography sx={{ fontSize: '0.8125rem', color: P.muted, mb: 1 }}>
-        {runLabel(run)}
-        {done && when !== 'Not yet inspected' ? ` · ${when}` : ''}
-      </Typography>
+      <Typography sx={{ fontSize: '0.8125rem', color: P.muted, mb: 1 }}>{runLabel(run)}</Typography>
       <LinearProgress variant="determinate" value={runPct(run)} sx={{ height: 8, borderRadius: 4 }} />
       {(run.floorsSkippedNoPhotos ?? 0) > 0 && (
         <Typography sx={{ fontSize: '0.75rem', color: P.muted, mt: 1 }}>
@@ -291,35 +184,6 @@ function RunStatusPanel({ projectId, onFinished }: { projectId: string; onFinish
   );
 }
 
-function GroupHeader({
-  open, onToggle, title, subtitle, pct, level,
-}: {
-  open: boolean; onToggle: () => void; title: string; subtitle: string; pct: number | null; level: 'project' | 'tower';
-}) {
-  return (
-    <Box
-      onClick={onToggle}
-      role="button"
-      tabIndex={0}
-      aria-expanded={open}
-      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(); } }}
-      sx={{
-        display: 'flex', alignItems: 'center', gap: 1.25, cursor: 'pointer', userSelect: 'none',
-        px: level === 'project' ? 2 : 1.5, py: level === 'project' ? 1.5 : 1,
-        backgroundColor: level === 'project' ? P.bg : 'transparent',
-        '&:hover': { backgroundColor: '#f1f3f6' },
-      }}
-    >
-      <ExpandMoreRounded sx={{ fontSize: 20, color: P.muted, transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 150ms' }} />
-      <Typography sx={{ fontSize: level === 'project' ? '0.9375rem' : '0.875rem', fontWeight: 800, color: P.strong }} noWrap>{title}</Typography>
-      <Typography sx={{ fontSize: '0.75rem', color: P.subtle, flex: 1 }} noWrap>{subtitle}</Typography>
-      {pct != null && (
-        <Typography sx={{ fontSize: '0.8125rem', fontWeight: 800, color: progressColor(pct) }}>avg {Math.round(pct)}%</Typography>
-      )}
-    </Box>
-  );
-}
-
 export default function ConstructionProgressOverviewPage() {
   const user = useAuthStore(s => s.user);
   const canDeleteReports = isAdmin(user);
@@ -328,9 +192,6 @@ export default function ConstructionProgressOverviewPage() {
   const [selectedProject, setSelectedProject] = useState('');
   const [pendingDelete, setPendingDelete] = useState<FloorSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
-  // Which report groups are folded: projects start open, towers start closed.
-  const [closedProjects, setClosedProjects] = useState<Set<string>>(new Set());
-  const [openTowers, setOpenTowers] = useState<Set<string>>(new Set());
   // Which photos to analyse. Nothing chosen = the Capture Gallery images.
   const [analysisSource, setAnalysisSource] = useState<AnalysisSource>(DEFAULT_ANALYSIS_SOURCE);
   const [startingTower, setStartingTower] = useState(false);
@@ -395,7 +256,6 @@ export default function ConstructionProgressOverviewPage() {
     () => groupReports(selectedProject ? floors.filter(f => f.projectId === selectedProject) : floors),
     [floors, selectedProject],
   );
-  const toggleSet = (set: Set<string>, key: string) => { const n = new Set(set); if (n.has(key)) n.delete(key); else n.add(key); return n; };
 
   /** One background job over the ticked floors (floors without photos, or without a tour, are skipped). */
   const handleAnalyse = async () => {
@@ -548,48 +408,7 @@ export default function ConstructionProgressOverviewPage() {
                 No floor has been analysed yet{selectedProject ? ' in this project' : ''}.
               </Typography>
             ) : (
-              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-                {reportGroups.map(pg => {
-                  const projectOpen = !closedProjects.has(pg.projectId);
-                  return (
-                    <Box key={pg.projectId} sx={{ border: `1.5px solid ${P.border}`, borderRadius: '14px', overflow: 'hidden', backgroundColor: '#fff' }}>
-                      <GroupHeader
-                        level="project"
-                        open={projectOpen}
-                        onToggle={() => setClosedProjects(s => toggleSet(s, pg.projectId))}
-                        title={pg.projectName}
-                        subtitle={`${pg.towers.length} tower${pg.towers.length === 1 ? '' : 's'} · ${pg.floorCount} report${pg.floorCount === 1 ? '' : 's'}`}
-                        pct={pg.avgPct}
-                      />
-                      <Collapse in={projectOpen} unmountOnExit>
-                        {pg.towers.map(tg => {
-                          const towerKey = `${pg.projectId}:${tg.towerId}`;
-                          const towerOpen = openTowers.has(towerKey) || pg.towers.length === 1;
-                          return (
-                            <Box key={tg.towerId} sx={{ borderTop: `1px solid ${P.border}` }}>
-                              <GroupHeader
-                                level="tower"
-                                open={towerOpen}
-                                onToggle={() => setOpenTowers(s => toggleSet(s, towerKey))}
-                                title={tg.towerName}
-                                subtitle={`${tg.floors.length} floor${tg.floors.length === 1 ? '' : 's'}`}
-                                pct={tg.avgPct}
-                              />
-                              <Collapse in={towerOpen} unmountOnExit>
-                                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, px: 1.5, pb: 1.5 }}>
-                                  {tg.floors.map(f => (
-                                    <FloorCard key={f.floorId} floor={f} onDelete={canDeleteReports ? setPendingDelete : undefined} />
-                                  ))}
-                                </Box>
-                              </Collapse>
-                            </Box>
-                          );
-                        })}
-                      </Collapse>
-                    </Box>
-                  );
-                })}
-              </Box>
+              <ReportsByProject groups={reportGroups} onDelete={canDeleteReports ? setPendingDelete : undefined} />
             )}
           </Box>
         </>
