@@ -3,6 +3,8 @@ waterproofing / screed, and the visual cues (blue protective sheet, workers, con
 being present in what the vision model is told."""
 import asyncio
 import copy
+
+import pytest
 from datetime import datetime, timezone
 
 from app.services.construction_progress_providers import CORE_ACTIVITIES
@@ -296,3 +298,31 @@ def test_pipeline_gypsum_room_toilet_dado_and_no_false_ceiling_in_the_report():
         assert GYPSUM not in ids and not NOT_APPLICABLE_IDS & set(ids)
     assert not NOT_APPLICABLE_IDS & {a.activity.activity_id for a in result.activities}
     assert {a.activity_name for r in (living, toilet) for a in r.activities if a.activity_id == MERGED} <= {"Gypsum / Punning Works"}
+
+
+# -- the full per-activity visual guide reaches the prompt ------------------------------------------------
+
+_GUIDE_CUES = {
+    "flat.floor_screed_1": ("blue protective sheet", "tiling", "rails removed"),
+    "flat.mep_ceiling_services_plumbing_fire_gas_3": ("below the ceiling slab", "conduit", "outlet", "concealment alone"),
+    "flat.wall_punning_4": ("white", "smooth", "worker", "putty", "bare block"),
+    "flat.waterproofing_8": ("tiling", "drain"),
+    "flat.toilet_utility_balcony_flooring_14": ("blue protective sheet", "slope"),
+    "flat.toilet_utility_dado_15": ("grout", "adhesive"),
+    "flat.vitrified_flooring_16": ("blue protective sheet", "grout", "plastic sheets", "unidentifiable"),
+    "flat.internal_door_frames_18": ("jamb", "grout", "anchoring"),
+    "flat.main_door_shutter_fixing_temporary_21": ("temporary", "plywood"),
+    "flat.internal_door_shutter_fixing_with_hardware_22": ("hardware", "misaligned"),
+    "flat.windows_43": ("upvc", "protective plastic film", "gasket"),
+    "flat.railing_42": ("stainless", "barricade", "anchor"),
+    "flat.electrical_wiring_23": ("chase", "conduit"),
+    "flat.putty_39": ("first coat", "second coat"),
+    "flat.paint_40": ("roller", "cut-in", "primer"),
+}
+
+
+@pytest.mark.parametrize("aid", sorted(_GUIDE_CUES))
+def test_activity_guide_cues_survive_prompt_trimming(aid):
+    text = _rendered(aid)
+    missing = [c for c in _GUIDE_CUES[aid] if c not in text]
+    assert not missing, f"{aid} lost cues in the rendered block: {missing}"

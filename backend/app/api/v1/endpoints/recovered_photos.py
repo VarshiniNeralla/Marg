@@ -10,7 +10,7 @@ from loguru import logger
 from pymongo import ReturnDocument
 
 from app.api.v1.endpoints.workflow import _id_filter, _now, create_capture
-from app.core.dependencies import CallerContext, DB, require_admin, require_manager_or_admin
+from app.core.dependencies import CallerContext, DB, require_admin
 from app.core.exceptions import NotFoundException, ValidationException
 from app.services import recovered_photos_service as svc
 from app.utils.pagination import success_response
@@ -22,7 +22,7 @@ router = APIRouter(tags=["Recovered photos"])
 async def list_recovered_photos(
     ctx: CallerContext,
     db: DB,
-    _=Depends(require_manager_or_admin),
+    _=Depends(require_admin),
     status: str = Query("unassigned", pattern="^(unassigned|assigned|dismissed)$"),
     files: str = Query("ok", pattern="^(ok|missing)$", description="ok: photos whose image file is there (or not checked yet); missing: photos whose file is gone"),
     skip: int = Query(0, ge=0),
@@ -53,7 +53,7 @@ async def list_recovered_photos(
 async def check_recovered_files(
     ctx: CallerContext,
     db: DB,
-    _=Depends(require_manager_or_admin),
+    _=Depends(require_admin),
     recheck: bool = Query(False, description="Forget earlier 'missing' marks first (use after files were restored)"),
 ):
     result = await svc.check_files(db, ctx.org_id, recheck_missing=recheck)
@@ -78,7 +78,7 @@ async def assign_recovered_photo(
     payload: dict[str, Any],
     ctx: CallerContext,
     db: DB,
-    _=Depends(require_manager_or_admin),
+    _=Depends(require_admin),
 ):
     pin_id = str((payload or {}).get("pinId") or "").strip()
     if not pin_id:
@@ -144,7 +144,7 @@ async def dismiss_recovered_photo(
     photo_id: str,
     ctx: CallerContext,
     db: DB,
-    _=Depends(require_manager_or_admin),
+    _=Depends(require_admin),
 ):
     res = await db[svc.RECOVERED].update_one(
         {"_id": photo_id, "orgId": ctx.org_id, "status": "unassigned"},

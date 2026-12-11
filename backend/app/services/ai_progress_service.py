@@ -396,10 +396,20 @@ class AIProgressService:
         after_timeline_id: str | None = None,
         skip: int = 0,
         limit: int = 20,
+        accessible_project_ids: list[str] | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
+        """`accessible_project_ids=None` means no project limit (admins); a list limits the reports to those projects
+        (an empty list returns nothing)."""
         query: dict[str, Any] = {"org_id": org_id, "saved": True}
 
-        if project_id:
+        if accessible_project_ids is not None:
+            allowed = [str(p) for p in accessible_project_ids]
+            wanted = _sanitize_text(project_id, max_len=64) if project_id else ""
+            if wanted:
+                query["project_id"] = wanted if wanted in allowed else {"$in": []}
+            else:
+                query["project_id"] = {"$in": allowed}
+        elif project_id:
             query["project_id"] = _sanitize_text(project_id, max_len=64)
         if pin_name:
             query["pin_name"] = _sanitize_text(pin_name)
@@ -513,6 +523,7 @@ class AIProgressService:
         *,
         user_id: str,
         role: str,
+        accessible_project_ids: list[str] | None = None,
     ) -> dict[str, Any] | None:
         from bson import ObjectId
 
@@ -522,6 +533,8 @@ class AIProgressService:
         )
         if not doc:
             return None
+        if accessible_project_ids is not None and str(doc.get("project_id") or "") not in accessible_project_ids:
+            return None  # another project's report: same answer as a missing one
 
         before_id = str(doc.get("before_timeline_id") or "")
         after_id = str(doc.get("after_timeline_id") or "")
@@ -540,6 +553,7 @@ class AIProgressService:
         *,
         user_id: str,
         role: str,
+        accessible_project_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         """Mark an analysis as saved so it appears in Progress Reports."""
         from bson import ObjectId
@@ -547,6 +561,8 @@ class AIProgressService:
         oid = ObjectId(report_id) if ObjectId.is_valid(report_id) else report_id
         doc = await self._db[_COLLECTION_CACHE].find_one({"_id": oid, "org_id": org_id})
         if not doc or not doc.get("analysis"):
+            raise ValueError("Report not found")
+        if accessible_project_ids is not None and str(doc.get("project_id") or "") not in accessible_project_ids:
             raise ValueError("Report not found")
 
         now = _utcnow()

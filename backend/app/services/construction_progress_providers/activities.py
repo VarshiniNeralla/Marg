@@ -1,19 +1,23 @@
 """
-Predefined finishing-activity checklist for AI Construction Progress Monitoring.
+Finishing-activity catalogue for AI Construction Progress Monitoring.
 
-This is the single source of truth for what gets scored per floor — both the
-mock provider (mock_provider.py) and the frontend (via GET
-/construction-progress/activities) read from this list, so there is never a
-second copy to keep in sync.
+Two layers live here:
 
-`sequence_index` reflects the REAL construction order these activities
-happen in on site (as given in the product requirement doc) — the mock
-provider's progress-cursor model relies on this ordering to make early
-activities mock as more complete than later ones.
+  CORE catalogue (what a new analysis scores and what the UI shows): 14 flat activities and
+  4 common-area activities (CORE_FLAT_ACTIVITIES / CORE_COMMON_ACTIVITIES). Gypsum and Punning are
+  ONE merged activity ("Gypsum / Punning Works", flat.core_punning); Service Lines and Door Shutters
+  are also merged headline activities computed from `components`. False Ceiling is Not Applicable
+  for the whole project (NOT_APPLICABLE_IDS): never scored, counted or shown as pending.
 
-Activity IDs are FROZEN literals (T6). Never renumber or regenerate from list
-index — inserting a new activity must append a new id without renaming any
-existing one, or stored snapshots orphan.
+  Frozen id tables (FROZEN_FLAT_IDS / FROZEN_COMMON_IDS, 56 ids): the full historical id space.
+  They name the scoring-level components of the merged core activities and let older stored
+  snapshots, reviews and the scope diff still be read. They are NOT what a new analysis asks about.
+
+Both the mock provider and the frontend (GET /construction-progress/activities) read from here, so
+there is no second copy to keep in sync. `sequence_index` is the real on-site construction order.
+
+Activity IDs are FROZEN literals. Never renumber or regenerate from list index - add new ids at
+the end without renaming any existing one, or stored snapshots orphan.
 """
 from __future__ import annotations
 
@@ -46,7 +50,9 @@ class ActivityDef:
     best_of: tuple[str, ...] = ()
 
 
-# ── Frozen ID tables (T6) — do not renumber ─────────────────────────────────
+# ── Frozen ID tables - do not renumber ──────────────────────────────────────
+# The complete historical id space (44 flat + 12 common). Only a subset is in the core catalogue
+# (see _CORE_FLAT_SPEC / _CORE_COMMON_SPEC below); the rest is kept so old snapshots stay readable.
 # Exact set asserted by tests/unit/test_activity_ids_frozen.py
 
 FROZEN_FLAT_IDS: tuple[str, ...] = (
@@ -89,8 +95,8 @@ FROZEN_FLAT_IDS: tuple[str, ...] = (
     "flat.main_door_internal_door_polishing_36",
     "flat.final_coat_paint_37",
     "flat.deep_cleaning_38",
-    # Appended (scope/proof release): single coat-agnostic putty and paint, plus gypsum,
-    # railing and windows. Never renumber the ids above.
+    # Appended later: single coat-agnostic putty and paint (these replaced the 1st/2nd coat and
+    # primer ids above), plus gypsum, railing and windows. Never renumber the ids above.
     "flat.putty_39",
     "flat.paint_40",
     "flat.gypsum_41",
@@ -177,15 +183,14 @@ _COMMON_AREA_ACTIVITY_NAMES = [
     "Paint",
 ]
 
-# Proposed observability — site engineer must confirm before shipping (T5).
-# Screed, service lines and waterproofing ARE visible while they are being done (before
+# Observability. Screed, service lines and waterproofing ARE visible while they are being done (before
 # tiles / false ceiling cover them), so they are scored from photos. Once covered, the
 # later-stage inference in precedence.py credits them from the finish that hides them.
 _CONCEALED_IDS = frozenset({
     "flat.corecutting_for_services_0",
 })
 
-# Surface groups used by T7 surface-group calls.
+# Surface groups used by surface-group calls.
 _SURFACE_BY_ID: dict[str, str] = {
     "flat.corecutting_for_services_0": "walls",
     "flat.floor_screed_1": "floor",
@@ -282,7 +287,7 @@ _APPLICABLE_BY_ID: dict[str, frozenset[str]] = {
     "flat.ventilator_fixing_11": _ROOMS_TOILET,
     "flat.toilet_sitout_balcony_copings_17": _ROOMS_WET,
     "flat.false_ceiling_in_toilets_sitouts_utilities_28": _ROOMS_WET,
-    # Railing sits on open edges only (draft - site engineer to confirm the room list).
+    # Railing sits on open edges only (balcony and utility).
     "flat.railing_42": _ROOMS_BALCONY | _ROOMS_UTILITY,
     "common.corridor_flooring_3": _ROOMS_CORRIDOR,
     "common.staircase_flooring_8": _ROOMS_STAIRCASE,
@@ -333,15 +338,17 @@ def _build(section: str, names: list[str], ids: tuple[str, ...]) -> list[Activit
 FLAT_ACTIVITIES: list[ActivityDef] = _build("flat", _FLAT_ACTIVITY_NAMES, FROZEN_FLAT_IDS)
 COMMON_AREA_ACTIVITIES: list[ActivityDef] = _build("common", _COMMON_AREA_ACTIVITY_NAMES, FROZEN_COMMON_IDS)
 ALL_ACTIVITIES: list[ActivityDef] = FLAT_ACTIVITIES + COMMON_AREA_ACTIVITIES
-# Legacy 49-activity catalog: kept so stored snapshots / reviews stay readable.
-# It is NOT what a new analysis scores - see CORE_ACTIVITIES below.
+# Full historical catalogue (56 ids): kept so stored snapshots / reviews stay readable and so merged
+# core activities can look up their components. It is NOT what a new analysis lists - see
+# CORE_ACTIVITIES below.
 _ALL_BY_ID: dict[str, ActivityDef] = {a.activity_id: a for a in ALL_ACTIVITIES}
 
 
 # ── Core catalog: the activities the product actually tracks ────────────────
 # The headline activities (14 flat + 4 common, site order). An id that already exists in the frozen
 # tables is reused (so history lines up); a headline activity that merges several
-# legacy ones gets a new id and is computed from its `components`.
+# scoring-level ones (Service Lines, Gypsum / Punning, Door Shutters) gets a new id and is computed
+# from its `components`.
 
 _CORE_PUNNING_CRITERIA = (
     "Gypsum / Punning Works is ONE combined activity (never scored twice). It covers gypsum or "
@@ -363,8 +370,10 @@ _CORE_DOOR_SHUTTERS_CRITERIA = (
 )
 
 # (activity_id, display name, component ids - empty = scored directly under its own id)
-# 14 flat activities in site order (Gypsum and Punning are one activity; false ceiling is N/A). Putty and Paint are single coat-agnostic activities that
-# replaced 1st/2nd coat putty and Primer & 1st Coat Paint (those ids stay in the legacy catalogue).
+# 14 flat activities in site order. Gypsum and Punning are ONE activity (best-of wall punning and
+# gypsum, plus ceiling punning); false ceiling is Not Applicable and not listed. Putty and Paint are
+# single coat-agnostic activities that replaced 1st/2nd coat putty and Primer & 1st Coat Paint (those
+# ids stay only in the frozen id tables).
 _CORE_FLAT_SPEC: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("flat.floor_screed_1", "Screed Works", ()),
     (
@@ -394,7 +403,7 @@ _CORE_FLAT_SPEC: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("flat.paint_40", "Paint", ()),
 )
 
-# Common areas only have the activities that exist in a corridor / lobby (4).
+# Common areas only have the 4 activities that exist in a corridor / lobby.
 _CORE_COMMON_SPEC: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("common.mep_works_fire_fighting_electrical_0", "Service Lines", ()),
     ("common.wall_punning_works_1", "Gypsum / Punning Works", ()),
@@ -455,9 +464,9 @@ CORE_IDS: frozenset[str] = frozenset(a.activity_id for a in CORE_ACTIVITIES)
 FROZEN_CORE_FLAT_IDS: tuple[str, ...] = tuple(s[0] for s in _CORE_FLAT_SPEC)
 FROZEN_CORE_COMMON_IDS: tuple[str, ...] = tuple(s[0] for s in _CORE_COMMON_SPEC)
 
-# Project rule: false ceiling exists only inside toilets, so it is NOT tracked as an activity anywhere.
-# Not Applicable activities are never scored, never counted in any percentage and never shown as pending.
-# (They stay in the legacy catalogue so older stored snapshots can still be read.)
+# Project rule: False Ceiling is Not Applicable for the whole project, so it is not tracked as an
+# activity anywhere. Not Applicable activities are never scored, never counted in any percentage and
+# never shown as pending. (Their ids stay in the frozen tables so older stored snapshots can be read.)
 NOT_APPLICABLE_IDS: frozenset[str] = frozenset({
     "flat.false_ceiling_framing_6",
     "flat.false_ceiling_boxing_24",
@@ -503,7 +512,7 @@ SCORING_ACTIVITIES: list[ActivityDef] = _scoring_set()
 def activities_as_dicts() -> list[dict]:
     """Serialisable form for the GET /construction-progress/activities endpoint.
 
-    Core activities come first (the ones a new analysis scores). Legacy activities
+    Core activities come first (the ones a new analysis scores). The remaining frozen ids
     follow with core=False so old snapshots and reviews can still be named.
     Existing keys are preserved; new fields are additive only.
     """

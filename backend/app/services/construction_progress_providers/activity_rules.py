@@ -5,12 +5,19 @@ the construction progress analysis (plain strings, no imports from app modules).
 
 Two uses:
   1. render_rule_block(activity_id) builds the dense per-activity text injected into
-     the vision prompt.
+     the vision prompt. Rules exist for the scoring-level ids behind the current catalogue
+     (14 flat + 4 common core activities). The merged Gypsum / Punning Works is scored through
+     flat.wall_punning_4, flat.ceiling_punning_2 and flat.gypsum_41; Service Lines through the
+     two plumbing/MEP ids; Door Shutters through the two shutter ids.
   2. DEPENDENCIES describes which activities normally precede which, and whether a
      confirmed later activity may be used to infer an earlier one (marked inferred,
      never directly detected).
 
 The graph is deliberately NOT a rigid chain: activities overlap across rooms.
+
+False Ceiling is Not Applicable for the whole project (never scored). Its two rule blocks and the
+ordering-only ("none") dependencies on them are kept solely so the putty "Normally preceded by"
+prompt line stays unchanged; nothing is ever scored or inferred from them.
 """
 from __future__ import annotations
 
@@ -66,7 +73,7 @@ FLAT_RULES: dict[str, ActivityRule] = {
             "% = screeded floor area / room floor area",
         ),
         complete_indicators=(
-            "continuous flat grey screed across the whole room floor",
+            "continuous flat grey screed across the whole room floor, rails removed and joints filled",
             "floor tiling completed or in progress on top (screed is done beneath)",
             "blue protective sheet over the floor (screed and tiling done)",
             "no exposed rebar stubs, slab debris or low patches",
@@ -88,7 +95,7 @@ FLAT_RULES: dict[str, ActivityRule] = {
         activity_id="flat.mep_ceiling_services_plumbing_fire_gas_3",
         label="Service Lines (ceiling: plumbing, fire, gas)",
         objects_to_find=(
-            "exposed plumbing, PVC drainage or water supply pipes along walls, floors and slab on clamps or hangers",
+            "plumbing, fire-fighting and gas pipes below the ceiling slab or in the upper wall zone; exposed PVC, CPVC or GI drainage and water supply pipes along walls, floors and slab on clamps or hangers",
             "electrical conduits fixed or embedded in walls, ceiling or floor",
             "visible pipe connections and service outlets",
             "fire sprinkler pipes with drops and caps",
@@ -111,8 +118,8 @@ FLAT_RULES: dict[str, ActivityRule] = {
         ),
         insufficient_evidence=(
             "pipes or conduit coils stacked loose as material, not installed",
+            "services concealed by finishes or false-ceiling boards: concealment alone is NOT proof of completion",
             "a clean plain slab with no pipes",
-            "services already concealed by finishes: concealment alone is NOT proof of completion",
         ),
         unable_to_determine_when=(
             "ceiling zone is not visible or is covered by false ceiling or boards",
@@ -214,16 +221,17 @@ FLAT_RULES: dict[str, ActivityRule] = {
             "no bare block, brick joints, rough or grey patches",
         ),
         insufficient_evidence=(
-            "coloured paint with roller or cut-in marks (a later stage: judge Paint, not this)",
+            "putty skim or coloured paint with roller or cut-in marks (later stages: judge Putty or Paint, not this)",
             "how finished the room looks overall",
             "tiles or cladding on walls",
+            "bare block, brick or concrete (not yet plastered)",
             "uneven walls with visible rough patches (not yet finished)",
         ),
         unable_to_determine_when=(
             "walls are covered by scaffolding, boards or stored material",
             "walls are not in view or too dark to read texture",
         ),
-        scope_note="100% = all observable wall planes are plastered; one large unfinished region means not 90+.",
+        scope_note="100% = all observable wall planes are plastered; one large unfinished region means not 90+; do not reduce % for wires, pipes or service openings.",
         concealed_when_finished=False,
     ),
     "flat.waterproofing_8": ActivityRule(
@@ -362,12 +370,13 @@ FLAT_RULES: dict[str, ActivityRule] = {
         ),
         insufficient_evidence=(
             "tiles stacked, leaning or in boxes",
-            "packing or debris on floor",
+            "packing, generic plastic sheets or debris (not the blue protective sheet laid over finished tiles)",
             "anti-skid tiles in toilets (different activity)",
             "grey screed only",
         ),
         unable_to_determine_when=(
             "floor is not in view",
+            "loose or unidentifiable sheets cover a floor whose tiling cannot be verified",
         ),
         scope_note="100% = whole visible dry-room floor tiled; toilets, utility and balcony excluded.",
         concealed_when_finished=False,
@@ -397,6 +406,7 @@ FLAT_RULES: dict[str, ActivityRule] = {
         insufficient_evidence=(
             "door shutters or leaves (different activity)",
             "frames stacked, leaning or lying on the floor",
+            "a frame lying loose in the opening with no anchoring or edge grouting (not fixed)",
             "lift doors, cabinets, window frames or shaft enclosures",
         ),
         unable_to_determine_when=(
@@ -444,6 +454,7 @@ FLAT_RULES: dict[str, ActivityRule] = {
         objects_to_find=(
             "temporary plywood or wooden shutters / flush door leaves hung in internal door frames",
             "hinges or temporary fixing arrangement on the leaf",
+            "handles, latches, bolts or other visible hardware on the leaf",
             "frames with no leaf",
             "leaves stacked or leaning nearby",
         ),
@@ -453,6 +464,7 @@ FLAT_RULES: dict[str, ActivityRule] = {
         ),
         partial_indicators=(
             "some openings have hung leaves, others only frames",
+            "a loosely hung or misaligned leaf is incomplete",
             "% = hung leaves / visible internal frames",
         ),
         complete_indicators=(
@@ -462,7 +474,8 @@ FLAT_RULES: dict[str, ActivityRule] = {
         insufficient_evidence=(
             "leaves leaning, propped, stacked or on the floor",
             "leaves wrapped in plastic and not hung",
-            "frame alone",
+            "frame alone (a frame does not prove shutter work started)",
+            "a leaf merely placed in the opening without being fixed",
             "main entrance leaf",
         ),
         unable_to_determine_when=(
@@ -529,7 +542,7 @@ FLAT_RULES: dict[str, ActivityRule] = {
             "conductors pulled and coiled at every box, chases patched",
         ),
         insufficient_evidence=(
-            "a visible switchboard or empty boxes alone",
+            "empty wall chases, or a visible switchboard or empty boxes alone",
             "final switch or socket plates (different, later step)",
             "plumbing or fire pipes mistaken for conduit",
             "loose cable coils stored on the floor",
@@ -583,9 +596,9 @@ FLAT_RULES: dict[str, ActivityRule] = {
         activity_id="flat.windows_43",
         label="Windows",
         objects_to_find=(
-            "window frames, sliding or casement windows fixed in wall openings",
-            "glazing or glass panes in the frame, ventilator frames",
-            "frame holdfasts, sealant or foam around the frame",
+            "UPVC, aluminium or wooden window frames, sliding or casement windows fixed in wall openings",
+            "glazed shutters or glass panes, sliding tracks or casement hinges, gaskets, handles and locks",
+            "frame holdfasts, silicone or PU foam sealing around the frame",
             "empty window openings",
         ),
         started_indicators=(
@@ -602,11 +615,12 @@ FLAT_RULES: dict[str, ActivityRule] = {
         ),
         insufficient_evidence=(
             "frames or glass stacked, leaning or lying on the floor",
-            "an empty opening (that is 0)",
+            "an empty or plastered opening, or a sill with no frame (that is 0)",
             "door frames or lift doors",
-            "wrapped or crated windows not fixed",
+            "wrapped or crated windows not fixed, or frames loose in the opening without fixing or sealing",
         ),
         unable_to_determine_when=(
+            "protective plastic film hides the glazing: shutter or glass completion cannot be verified",
             "openings are not in view or hidden by scaffolding or sheets",
             "cannot tell fixed from leaning",
         ),
@@ -617,8 +631,8 @@ FLAT_RULES: dict[str, ActivityRule] = {
         activity_id="flat.railing_42",
         label="Railing (balcony, sit-out, utility)",
         objects_to_find=(
-            "MS or glass railing fixed along the balcony, sit-out or utility edge",
-            "posts, base plates, handrail and glass panels fixed to the slab or parapet",
+            "MS, stainless steel, aluminium or toughened glass railing fixed along the balcony, sit-out, utility, staircase, terrace or corridor edge",
+            "vertical posts or balusters, base plates, anchor fasteners, top handrail and infill bars or glass panels fixed to the slab, parapet or stair",
             "open slab edge with no railing",
             "railing material lying nearby",
         ),
@@ -637,13 +651,15 @@ FLAT_RULES: dict[str, ActivityRule] = {
         insufficient_evidence=(
             "posts, rails or glass lying on the floor or leaning on a wall",
             "a plain parapet wall with no railing",
+            "temporary MS barricades, bamboo or wooden safety rails or warning tape",
+            "tack-welded posts with no permanent anchoring or infill",
             "window grills or internal fixtures",
         ),
         unable_to_determine_when=(
             "the balcony or utility edge is not in view",
             "cannot tell fixed from leaning",
         ),
-        scope_note="100% = the whole visible open edge carries a fixed railing; balcony, sit-out and utility only.",
+        scope_note="100% = the whole visible open edge carries a fixed permanent railing (handrail and infill or glass in place); temporary barricades never count.",
         concealed_when_finished=False,
     ),
     "flat.putty_39": ActivityRule(
@@ -654,6 +670,7 @@ FLAT_RULES: dict[str, ActivityRule] = {
             "boundary between grey plaster and puttied surface",
             "trowel and blade marks, ridges, patches",
             "sanding dust or powder on the floor near walls",
+            "first coat: thin layer, grey plaster may show through; second coat: denser, smoother, opaque, no grey showing",
         ),
         started_indicators=(
             "putty patches on grey plaster",
@@ -882,12 +899,12 @@ COMMON_RULES: dict[str, ActivityRule] = {
 # --------------------------------------------------------------------- proof indicators
 # Lowercase substrings that must appear in a (non-negated) indicators_found entry before a
 # reading above 0 is kept. Look-alike-prone activities are strict: "smooth", "white" or "flat"
-# alone is never proof. Kept as one table so a site engineer can review them in one place.
+# alone is never proof. Kept as one table so they can be reviewed in one place.
 
 _PIPE_PROOF = ("pipe", "conduit", "clamp", "outlet", "connection", "hanger", "sprinkler", "sleeve", "stub", "duct", "drain")
 _PLASTER_PROOF = ("plaster", "punn", "pop finish", "gauge strip", "cement", "screed line", "grey")
-# Gypsum / punning is judged from the wall surface itself: white, smooth, uniformly finished walls (or the
-# workers applying it) are the primary evidence for this combined activity.
+# Gypsum / punning (one merged activity) is judged from the wall surface itself: white, smooth, uniformly
+# finished walls (or the workers applying it) are the primary evidence.
 _WALL_FINISH_PROOF = ("smooth", "white", "uniform", "worker", "gypsum", "even finish", "even surface") + _PLASTER_PROOF
 _PUTTY_PROOF = ("putty", "skim", "trowel", "blade", "sanding", "sanded", "patch", "coat")
 _PAINT_PROOF = ("paint", "primer", "coat", "roller", "cut-in", "cut in", "masked", "masking", "splash", "brush")
@@ -912,7 +929,7 @@ PROOF_INDICATORS: dict[str, tuple[str, ...]] = {
     "flat.false_ceiling_boxing_24": _FALSE_CEILING_PROOF,
     "flat.electrical_wiring_23": ("conduit", "box", "wire", "cable", "fan hook", "mcb", "chase"),
     "flat.gypsum_41": _WALL_FINISH_PROOF + ("board joint", "screw head", "jointing", "tape", "joint compound"),
-    "flat.windows_43": ("window", "glazing", "glass", "ventilator", "sash"),
+    "flat.windows_43": ("window", "glazing", "glass", "ventilator", "sash", "frame", "gasket", "sealant", "casement", "sliding"),
     "flat.railing_42": ("railing", "handrail", "post", "baluster", "balustrade", "glass panel", "rail"),
     "flat.putty_39": _PUTTY_PROOF,
     "flat.paint_40": _PAINT_PROOF,
@@ -1015,7 +1032,7 @@ def rule_for(activity_id: str) -> ActivityRule | None:
 
 # ----------------------------------------------------------------------- rendering
 
-_MAX_BLOCK_CHARS = 1250
+_MAX_BLOCK_CHARS = 1550
 
 
 def _join(items: tuple[str, ...], n: int) -> str:
@@ -1053,7 +1070,7 @@ def render_rule_block(activity_id: str) -> str:
     rule = RULES.get(activity_id)
     if rule is None:
         return f"- {activity_id} - {activity_id}"
-    counts = [4, 3, 2, 3, 4, 2, 6]
+    counts = [5, 3, 3, 3, 5, 3, 6]
     block = _build_block(rule, tuple(counts))
     # Trim the longest lists one bullet at a time until the block fits the budget.
     while len(block) > _MAX_BLOCK_CHARS and any(c > 1 for c in counts):

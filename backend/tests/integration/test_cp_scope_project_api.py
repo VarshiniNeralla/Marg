@@ -119,11 +119,11 @@ async def test_scope_roles_and_project_boundary(client, world, manager_token, us
         f"{BASE}/floors/f1/scope", json={"activityIds": [SCREED]}, headers=auth_headers(manager_token),
     )
     assert ok.status_code == 200  # a manager may change it
-    # a floor of a project nobody assigned the manager to: managers reach every project in their organisation
-    assert (await client.get(f"{BASE}/floors/fx/scope", headers=auth_headers(manager_token))).status_code == 200
+    # a floor of a project the manager was not assigned to: refused
+    assert (await client.get(f"{BASE}/floors/fx/scope", headers=auth_headers(manager_token))).status_code == 403
     assert (await client.put(
         f"{BASE}/floors/fx/scope", json={"activityIds": [SCREED]}, headers=auth_headers(manager_token),
-    )).status_code == 200
+    )).status_code == 403
     # plain users (field engineers) and anonymous callers cannot write or read
     assert (await client.put(
         f"{BASE}/floors/f1/scope", json={"activityIds": [SCREED]}, headers=auth_headers(user_token),
@@ -190,15 +190,15 @@ async def test_start_refuses_unknown_archived_foreign_and_photoless_projects(cli
 @pytest.mark.asyncio
 async def test_project_routes_enforce_roles_and_assignment(client, world, manager_token, user_token):
     mh = auth_headers(manager_token)
-    # a manager works on any project of the organisation, assigned or not, with no admin involved
+    # a manager works on the project(s) assigned to them, and on no other
     assert (await client.post(f"{BASE}/projects/p1/analyze", headers=mh)).status_code == 202
     assert (await client.get(f"{BASE}/projects/p1/overview", headers=mh)).status_code == 200
-    assert (await client.get(f"{BASE}/projects/p2/overview", headers=mh)).status_code == 200  # not assigned: still open
-    assert (await client.get(f"{BASE}/projects/p2/analyze/status", headers=mh)).status_code != 403
-    assert (await client.post(f"{BASE}/projects/p2/analyze", headers=mh)).status_code == 400  # allowed, but p2 has no photos
+    assert (await client.get(f"{BASE}/projects/p2/overview", headers=mh)).status_code == 403  # not assigned
+    assert (await client.get(f"{BASE}/projects/p2/analyze/status", headers=mh)).status_code == 403
+    assert (await client.post(f"{BASE}/projects/p2/analyze", headers=mh)).status_code == 403
     # another organisation's project does not exist for them, and archived ones are gone
-    assert (await client.get(f"{BASE}/projects/pf/overview", headers=mh)).status_code == 404
-    assert (await client.get(f"{BASE}/projects/pz/overview", headers=mh)).status_code == 404
+    assert (await client.get(f"{BASE}/projects/pf/overview", headers=mh)).status_code in (403, 404)
+    assert (await client.get(f"{BASE}/projects/pz/overview", headers=mh)).status_code in (403, 404)
     # field engineers (plain users) and anonymous callers
     uh = auth_headers(user_token)
     assert (await client.post(f"{BASE}/projects/p1/analyze", headers=uh)).status_code == 403

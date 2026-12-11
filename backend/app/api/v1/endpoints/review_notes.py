@@ -13,6 +13,9 @@ from loguru import logger
 
 from app.api.v1.endpoints.workflow import (
     _assert_can_access_tour,
+    _assert_doc_in_scope,
+    _manager_project_ids,
+    _resolve_project_id,
     _id_filter,
     _is_field_engineer,
     _now,
@@ -44,6 +47,7 @@ async def _load_tour(db: DB, ctx: CallerContext, tour_id: str) -> dict[str, Any]
     tour = await db["tours"].find_one({"_id": _id_filter(tour_id), "orgId": ctx.org_id})
     if not tour:
         raise NotFoundException("tour", tour_id)
+    await _assert_doc_in_scope(db, ctx, "tours", tour)  # a manager only reaches tours of their own project(s)
     if _is_field_engineer(ctx):
         name = await _resolve_user_display_name(db, ctx.user_id)
         _assert_can_access_tour(ctx, tour, name)
@@ -89,7 +93,10 @@ async def list_all_review_notes(
 
     allowed: dict[str, dict[str, Any]] = {}
     name = await _resolve_user_display_name(db, ctx.user_id) if _is_field_engineer(ctx) else ""
+    scope_ids = await _manager_project_ids(db, ctx)
     for tid, tour in tour_by_id.items():
+        if scope_ids is not None and str(await _resolve_project_id(db, ctx, "tours", tour) or "") not in scope_ids:
+            continue
         try:
             _assert_can_access_tour(ctx, tour, name)
         except ForbiddenException:
@@ -193,6 +200,12 @@ async def _find_note(db: DB, ctx: CallerContext, note_id: str) -> dict[str, Any]
     doc = await db[COLLECTION].find_one({"_id": _id_filter(note_id), "orgId": ctx.org_id})
     if not doc:
         raise NotFoundException("note", note_id)
+    # A manager may only touch notes on tours of their own project(s).
+    if await _manager_project_ids(db, ctx) is not None:
+        tour = await db["tours"].find_one({"_id": _id_filter(str(doc.get("tourId") or "")), "orgId": ctx.org_id})
+        if not tour:
+            raise NotFoundException("note", note_id)
+        await _assert_doc_in_scope(db, ctx, "tours", tour, "note")
     return doc
 
 

@@ -16,9 +16,15 @@ from app.schemas.progress_analysis import (
 )
 from app.services.ai_progress_service import AIProgressService
 from app.services.llm_usage_service import LLMUsageService
+from app.services.rbac_service import RBACService
 from app.utils.pagination import paginated_response
 
 router = APIRouter(prefix="/progress-analysis", tags=["Progress Analysis"])
+
+
+async def _accessible(ctx: CallerContext, db: DB) -> list[str] | None:
+    """None for admins (no limit); the assigned project ids for a manager (empty means nothing)."""
+    return await RBACService(db).get_accessible_project_ids(ctx.user_id, ctx.org_id, ctx.role)
 
 
 def _to_report(data: dict | None) -> ProgressAnalysisReport | None:
@@ -57,6 +63,7 @@ async def list_progress_reports(
         after_timeline_id=after_timeline_id,
         skip=skip,
         limit=limit,
+        accessible_project_ids=await _accessible(ctx, db),
     )
     summaries = [ProgressReportSummary.model_validate(item) for item in items]
     return paginated_response(
@@ -116,6 +123,7 @@ async def get_progress_report(
         report_id,
         user_id=ctx.user_id,
         role=ctx.role,
+        accessible_project_ids=await _accessible(ctx, db),
     )
     if not doc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
@@ -143,6 +151,7 @@ async def save_progress_report(
             report_id,
             user_id=ctx.user_id,
             role=ctx.role,
+            accessible_project_ids=await _accessible(ctx, db),
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
@@ -175,6 +184,18 @@ async def start_progress_analysis(
     if the same timeline pair was analyzed before.
     """
     service = AIProgressService(db)
+
+    accessible = await _accessible(ctx, db)
+    if accessible is not None and str(payload.project_id or "") not in accessible:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You do not have access to this project")
+    if accessible is not None:
+        # The two photos compared must also sit in the caller's project (a cached result is keyed by photo id only).
+        from app.api.v1.endpoints.workflow import _id_filter, _resolve_project_id
+
+        for timeline_id in (payload.before_timeline_id, payload.after_timeline_id):
+            cap = await db["captures"].find_one({"_id": _id_filter(str(timeline_id)), "orgId": ctx.org_id})
+            if cap and str(await _resolve_project_id(db, ctx, "captures", cap) or "") not in accessible:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You do not have access to this project")
 
     try:
         result = await service.start_analysis(
@@ -230,6 +251,9 @@ async def get_progress_analysis_job(
     job = await service.get_job_enriched(ctx.org_id, job_id)
 
     if not job:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Analysis job not found")
+    accessible = await _accessible(ctx, db)
+    if accessible is not None and str(job.get("project_id") or "") not in accessible:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Analysis job not found")
 
     response = ProgressAnalysisJobResponse(

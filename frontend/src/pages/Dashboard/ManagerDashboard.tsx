@@ -38,9 +38,11 @@ export default function ManagerDashboard() {
   const stats = computeDashboardStats({ projects, towers, floors, flats, rooms, captures, tours, floorPlans, defects, notifications, auditLogs, users: [] });
 
   // Manager-only breakdown of the published set — no Admin-side equivalent to unify with.
-  const pendingReviews = tours.filter(t => t.status === 'published' && !t.managerReviewed).length;
-  const reviewedCount  = tours.filter(t => t.status === 'published' && t.managerReviewed).length;
-  const publishedTours = tours.filter(t => t.status === 'published');
+  // Only tours of live (non-archived) projects, the same set the KPI totals above use.
+  const liveProjectIds = new Set(projects.filter(p => !p.archived).map(p => p.id));
+  const publishedTours = tours.filter(t => t.status === 'published' && liveProjectIds.has(t.projectId));
+  const pendingReviews = publishedTours.filter(t => !t.managerReviewed).length;
+  const reviewedCount  = publishedTours.filter(t => t.managerReviewed).length;
   const toursTotalPages = Math.max(1, Math.ceil(publishedTours.length / TOURS_PAGE_SIZE));
   const paginatedTours = publishedTours.slice(
     (toursPage - 1) * TOURS_PAGE_SIZE,
@@ -83,7 +85,7 @@ export default function ManagerDashboard() {
     {
       label: 'Total Captures',
       value: fmt(stats.captureCount),
-      sub: snapshotLoading ? 'loading workspace…' : 'across all projects',
+      sub: snapshotLoading ? 'loading workspace…' : 'in your active projects',
       color: '#7c3aed',
       bg: 'rgba(124,58,237,0.08)',
       icon: <CameraAltRounded />,

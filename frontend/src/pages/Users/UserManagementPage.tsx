@@ -335,6 +335,11 @@ export default function UserManagementPage() {
       setCreateErr('Name, email and password are required.');
       return;
     }
+    // A manager only ever sees the site(s) chosen here, so an account without one would see nothing.
+    if (createForm.role === 'manager' && createForm.assignedProjectIds.length === 0) {
+      setCreateErr('Select the project (site) this manager will manage.');
+      return;
+    }
     // Same rule the server enforces (app/schemas/auth.py): say what is wrong before a round trip.
     if (!/^(?=.*[A-Z])(?=.*[0-9])(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]{8,}$/.test(createForm.password)) {
       setCreateErr('Password must be at least 8 characters with an uppercase letter, a digit and a special character (@$!%*?&), and no other symbols or spaces. Example: Myhome@26');
@@ -636,7 +641,7 @@ export default function UserManagementPage() {
               <Box>
                 <Typography sx={{ fontSize: '0.8125rem', fontWeight: 500, color: colors.textSecondary, mb: 0.75 }}>
                   Assign to Project
-                  <Typography component="span" sx={{ fontSize: '0.75rem', color: colors.textMuted, ml: 0.75 }}>(optional)</Typography>
+                  <Typography component="span" sx={{ fontSize: '0.75rem', color: colors.textMuted, ml: 0.75 }}>{createForm.role === 'manager' ? '(required)' : '(optional)'}</Typography>
                 </Typography>
                 {projectsLoading ? (
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 1 }}>
@@ -655,7 +660,7 @@ export default function UserManagementPage() {
                     fullWidth
                     input={<OutlinedInput />}
                     renderValue={(selected) => {
-                      if ((selected as string[]).length === 0) return <em style={{ color: colors.textMuted }}>Select project(s)… (optional)</em>;
+                      if ((selected as string[]).length === 0) return <em style={{ color: colors.textMuted }}>Select project(s)…{createForm.role === 'manager' ? '' : ' (optional)'}</em>;
                       return (selected as string[]).map(id => projects.find(p => p.id === id)?.name ?? id).join(', ');
                     }}
                     sx={{ borderRadius: '10px', fontSize: '0.9375rem', '.MuiOutlinedInput-notchedOutline': { borderColor: colors.border } }}
@@ -672,7 +677,9 @@ export default function UserManagementPage() {
                   </Select>
                 )}
                 <Typography sx={{ fontSize: '0.75rem', color: colors.textMuted, mt: 0.5 }}>
-                  The user will only see towers and floors from their assigned project(s).
+                  {createForm.role === 'manager'
+                    ? 'The manager will only see captures, tours and reports of the selected project(s), and no other project.'
+                    : 'The user will only see towers and floors from their assigned project(s).'}
                 </Typography>
               </Box>
             )}
@@ -764,7 +771,7 @@ export default function UserManagementPage() {
                     fullWidth
                     input={<OutlinedInput />}
                     renderValue={(selected) => {
-                      if ((selected as string[]).length === 0) return <em style={{ color: colors.textMuted }}>No projects assigned — user sees all</em>;
+                      if ((selected as string[]).length === 0) return <em style={{ color: colors.textMuted }}>{editForm.role === 'manager' ? 'No projects assigned — manager sees nothing' : 'No projects assigned — user sees all'}</em>;
                       return (selected as string[]).map(id => projects.find(p => p.id === id)?.name ?? id).join(', ');
                     }}
                     sx={{ borderRadius: '10px', fontSize: '0.9375rem', '.MuiOutlinedInput-notchedOutline': { borderColor: colors.border } }}

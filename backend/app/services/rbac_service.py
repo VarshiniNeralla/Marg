@@ -194,10 +194,10 @@ class RBACService:
         Returns an explicit list for regular users.
         This avoids loading all projects when computing access for admins.
         """
-        # Managers oversee every project in their organisation, so they are never limited to assigned projects (they
-        # can open, analyse and review any of them without an admin assigning each one). Field engineers still only
-        # reach the projects they are assigned to.
-        if system_role in ("admin", "super_admin", "manager"):
+        # Only admins see every project. A manager (like a field engineer) reaches ONLY the projects an admin
+        # assigned them when creating the account / editing their sites. A manager with no assignment gets an empty
+        # list, i.e. sees nothing (fail closed), never everything.
+        if system_role in ("admin", "super_admin"):
             return None  # Sentinel: caller should apply no project filter
         return await self._up_repo.get_accessible_project_ids(
             user_id=user_id, org_id=org_id

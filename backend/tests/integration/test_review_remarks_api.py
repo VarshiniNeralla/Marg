@@ -20,12 +20,17 @@ SPHERE = {
 async def _user(mock_db, role, email, name):
     uid = str(ObjectId())
     await mock_db.users.insert_one(_make_user_doc(uid, ORG_ID, role=role, email=email, name=name))
+    if role == "manager":  # a manager only reaches the project an admin assigned to them (tours below are in "p1")
+        await mock_db.user_projects.insert_one({
+            "org_id": ObjectId(ORG_ID) if ObjectId.is_valid(ORG_ID) else ORG_ID, "user_id": ObjectId(uid),
+            "project_id": "p1", "project_role": "contributor", "is_active": True,
+        })
     return uid, auth_headers(make_access_token(uid, ORG_ID, role=role))
 
 
 async def _tour(mock_db, tid, owner, room="Master Bedroom"):
     await mock_db.tours.insert_one({
-        "_id": tid, "id": tid, "orgId": ORG_ID, "roomName": room, "projectName": "Apas", "towerName": "Tower 1",
+        "_id": tid, "id": tid, "orgId": ORG_ID, "projectId": "p1", "roomName": room, "projectName": "Apas", "towerName": "Tower 1",
         "floorLabel": "Floor 3", "uploadedByUserId": owner, "status": "published",
     })
 
