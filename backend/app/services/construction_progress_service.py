@@ -187,6 +187,15 @@ def _core_applicable_ids(
     ]
 
 
+def _core_activity_name(activity_id: str) -> str:
+    from app.services.construction_progress_providers.activities import CORE_COMMON_ACTIVITIES, CORE_FLAT_ACTIVITIES
+
+    for a in (*CORE_FLAT_ACTIVITIES, *CORE_COMMON_ACTIVITIES):
+        if a.activity_id == activity_id:
+            return str(a.activity_name)
+    return activity_id
+
+
 def _is_legacy_activity_set(flat_progress: list[dict[str, Any]]) -> bool:
     """Snapshots made before the 14-activity catalogue list activities we cannot rebuild denominators for."""
     from app.services.construction_progress_providers.activities import CORE_IDS, RETIRED_HEADLINE_IDS
@@ -221,6 +230,150 @@ def recompute_flat_finishing_pcts(
         return _core_applicable_ids(flat_name, room_name, scope)
 
     return recompute_flat_progress(flat_progress, applicable)
+
+
+def marked_flat_names(pins: list[dict[str, Any]], flats: list[dict[str, Any]]) -> list[str]:
+    """Flats that have at least one capture point placed on the floor plan.
+
+    The room map reads every flat label off the drawing (some are not real flats for this floor);
+    a flat only counts when someone has marked a point inside it.
+    """
+    out: set[str] = set()
+    for pin in pins or []:
+        picked = pick_location_from_pin(pin)
+        name = picked[0] if picked else None
+        if name is None:
+            try:
+                x, y = float(pin.get("x")), float(pin.get("y"))
+            except (TypeError, ValueError):
+                continue
+            located = locate_pin(flats, x, y)
+            name = located[0] if located else None
+        label = _canonical_flat_label(str(name or ""))
+        if label:
+            out.add(label)
+    return sorted(out)
+
+
+def resolved_pin_locations(pins: list[dict[str, Any]], flats: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """(flat, room) for every capture point on the floor plan, captured or not, resolved the same way the heat map does."""
+    out: list[dict[str, str]] = []
+    for pin in pins or []:
+        try:
+            x, y = float(pin.get("x")), float(pin.get("y"))
+        except (TypeError, ValueError):
+            x = y = None
+        picked = pick_location_from_pin(pin)
+        if picked:
+            flat, room = _canonical_flat_label(picked[0]), str(picked[1])
+        elif x is not None:
+            located = locate_pin(flats, x, y)
+            if not located:
+                continue
+            flat, room = _canonical_flat_label(located[0]), str(located[1])
+        else:
+            continue
+        if x is not None:
+            room = _disambiguate_room_label(flat, room, x, y, flats)
+        if flat and room:
+            out.append({"flatName": flat, "roomName": room})
+    return out
+
+
+def marked_room_bases(pin_locations: list[dict[str, str]], captures: list[Any]) -> dict[str, set[str]]:
+    """flat -> base names of the rooms someone marked a point in (or that already have a capture)."""
+    out: dict[str, set[str]] = {}
+    for loc in pin_locations or []:
+        out.setdefault(loc["flatName"], set()).add(_base(str(loc["roomName"])))
+    for cap in captures or []:
+        flat = _canonical_flat_label(str(getattr(cap, "flat_name", "") or ""))
+        room = str(getattr(cap, "room_name", "") or "").strip()
+        if flat and room and flat != "Unknown":
+            out.setdefault(flat, set()).add(_base(room))
+    return out
+
+
+def prune_rosters_to_marked(
+    flat_room_rosters: dict[str, list[str]],
+    flat_units: list[str],
+    common_area_units: list[str],
+    bases_by_flat: dict[str, set[str]],
+) -> tuple[list[str], list[str]]:
+    """Keep only rooms (and flats) that have a marked point or a capture. Rooms the roster template adds, such as a
+    Drawing Room or Lobby nobody put a point in, are left out so they cannot show as "No photos" or count as 0%.
+
+    Changes flat_room_rosters in place and returns (flat_units, common_area_units). Does nothing when no point
+    information exists.
+    """
+    if not bases_by_flat:
+        return flat_units, common_area_units
+    for fname in list(flat_room_rosters.keys()):
+        if fname == _COMMON_AREA_FLAT:
+            continue
+        marked = bases_by_flat.get(fname)
+        if not marked:
+            flat_room_rosters.pop(fname, None)
+            continue
+        flat_room_rosters[fname] = [r for r in flat_room_rosters[fname] if _base(r) in marked]
+    kept_flats = [f for f in flat_units if f in flat_room_rosters]
+    marked_common = bases_by_flat.get(_COMMON_AREA_FLAT) or set()
+    kept_common = [r for r in common_area_units if _base(r) in marked_common]
+    return kept_flats, kept_common
+
+
+def drop_unmarked_heatmap_rooms(room_heatmap: list[dict[str, Any]], bases_by_flat: dict[str, set[str]]) -> list[dict[str, Any]]:
+    """Floor-plan rooms with no marked point and no capture are left out of the heat map and the room counts."""
+    if not bases_by_flat:
+        return room_heatmap
+    kept: list[dict[str, Any]] = []
+    for r in room_heatmap:
+        flat = _canonical_flat_label(str(r.get("flatName") or ""))
+        if int(r.get("capturesCount") or 0) > 0 or _base(str(r.get("roomName") or "")) in bases_by_flat.get(flat, set()):
+            kept.append(r)
+    return kept
+
+
+def not_seen_activity_doc(activity_id: str, activity_name: str) -> dict[str, Any]:
+    """An applicable activity the model did not see in this photographed room. Unknown, never counted as 0%."""
+    return {
+        "activityId": activity_id, "activityName": activity_name,
+        "completionPct": 0.0, "confidencePct": 0.0,
+        "evidenceCaptureIds": [], "evidence": "",
+        "assessmentStatus": "unable_to_determine", "detectionType": "direct",
+        "visualIndicatorsFound": [], "visualIndicatorsMissing": [],
+        "explanation": "Not seen in the photos taken in this room yet.",
+        "reviewRequired": False, "reviewReason": "",
+        "evidenceDetails": [], "inferredFrom": "", "lastCapturedAt": None,
+        "status": "not_assessed",
+    }
+
+
+def drop_unmarked_flats(
+    flat_progress: list[dict[str, Any]],
+    marked: Iterable[str],
+    heatmap_pins: list[dict[str, Any]],
+) -> int:
+    """Remove flats nobody marked on the floor plan. Returns how many were removed (in place).
+
+    Kept: the common area, any flat with a marked point, any flat with a captured pin, and any flat with a
+    photographed room (so a report never hides work that was actually measured).
+    """
+    from app.services.construction_progress_providers.progress_aggregation import COMMON_AREA_NAME as _COMMON
+
+    if not list(marked or []) and not list(heatmap_pins or []):
+        return 0  # nothing says which flats were marked (older report): hide nothing
+    keep_names = {_canonical_flat_label(str(m)) for m in marked or [] if m}
+    keep_names |= {_canonical_flat_label(str(p.get("flatName") or "")) for p in heatmap_pins or []}
+    kept: list[dict[str, Any]] = []
+    for fp in flat_progress or []:
+        name = str(fp.get("flatName") or "")
+        has_photos = any(int(r.get("capturesCount") or 0) > 0 for r in fp.get("rooms") or [])
+        if name == _COMMON or _canonical_flat_label(name) in keep_names or has_photos:
+            kept.append(fp)
+    removed = len(flat_progress or []) - len(kept)
+    if removed:
+        flat_progress[:] = kept
+    return removed
 
 
 def finishing_summaries(flat_progress: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any], float]:
@@ -283,6 +436,8 @@ def present_snapshot_doc(doc: dict[str, Any]) -> dict[str, Any]:
     flats = list(out.get("flatProgress") or [])
     heal_flat_progress_coverage(flats, list(out.get("heatmapPins") or []))
     recompute_flat_finishing_pcts(flats, out.get("activityScope"))
+    # Flats nobody marked on the floor plan are left out, the same as on the dashboard.
+    drop_unmarked_flats(flats, out.get("markedFlats") or [], list(out.get("heatmapPins") or []))
     flat_summary, common_summary, overall = finishing_summaries(flats)
     out["flatProgress"] = flats
     out["flatFinishing"] = flat_summary
@@ -1115,6 +1270,14 @@ class ConstructionProgressService:
             )
         common_area_units = complete_common_area_roster(common_area_units)
 
+        # Only rooms that have a point marked on the floor plan (or a capture) are part of the report.
+        _all_pins = await self._db["capture_pins"].find({"orgId": org_id, "floorId": floor_id}).to_list(length=1000)
+        _pin_locations = resolved_pin_locations(_all_pins, sanitized_flats)
+        marked_bases = marked_room_bases(_pin_locations, captures)
+        flat_units, common_area_units = prune_rosters_to_marked(
+            flat_room_rosters, flat_units, common_area_units, marked_bases,
+        )
+
         # Factual site metadata — rendered into the vision prompt as facts
         # (not instructions) so the model treats project/tower/floor as
         # provenance context without letting it inflate confidence. T7e.
@@ -1223,6 +1386,8 @@ class ConstructionProgressService:
             flats=flats_for_align,
         )
 
+        room_heatmap = drop_unmarked_heatmap_rooms(room_heatmap, marked_bases)
+
         # Three honest buckets, not two: lumping "actively being worked on,
         # with real photos" together with "never photographed at all" under
         # one "pending" number is what made a floor with visible in-progress
@@ -1321,6 +1486,13 @@ class ConstructionProgressService:
                 _room["activities"] = [
                     a for a in _room["activities"] if str(a.get("activityId") or "") in _allowed
                 ]
+                # Every applicable activity is listed for a photographed room; one the model did not see is shown as
+                # not seen (unknown), never silently left out and never counted as 0%.
+                if int(_room.get("capturesCount") or 0) > 0:
+                    _have = {str(a.get("activityId") or "") for a in _room["activities"]}
+                    for _aid in _core_applicable_ids(_fname, str(_room["roomName"]), scope_ids):
+                        if _aid not in _have:
+                            _room["activities"].append(not_seen_activity_doc(_aid, _core_activity_name(_aid)))
 
         # Guarantee every flat's full room-map roster is present in Flat
         # Finishing Works (provider may omit empty rooms on some paths).
@@ -1455,6 +1627,10 @@ class ConstructionProgressService:
         heal_flat_progress_coverage(flat_progress_docs, heatmap_pins)
         recompute_flat_finishing_pcts(flat_progress_docs, scope_ids)
 
+        # Only flats someone marked on the floor plan count; labels the room map read off the drawing that have no point
+        # (and no photos) are dropped so they cannot show up as 0% flats.
+        marked_flats = marked_flat_names(pins_for_align, flats_for_align)
+        drop_unmarked_flats(flat_progress_docs, marked_flats, heatmap_pins)
         flat_summary, common_summary, overall_finishing_pct = finishing_summaries(flat_progress_docs)
         # The floor is only "Completed" when every flat AND every common region is - not when a few
         # floor-level activity averages happen to read 100 %.
@@ -1504,6 +1680,7 @@ class ConstructionProgressService:
             "roomHeatmap": room_heatmap,
             "heatmapPins": heatmap_pins,
             "flatProgress": flat_progress_docs,
+            "markedFlats": marked_flats,
             "flatFinishing": flat_summary,
             "commonFinishing": common_summary,
             "activityScope": list(scope_ids),
@@ -1572,7 +1749,12 @@ class ConstructionProgressService:
         healed = heal_flat_progress_coverage(flats, pins)
         recomputed = recompute_flat_finishing_pcts(flats, doc.get("activityScope"))
         flat_summary, common_summary, overall = finishing_summaries(flats)
-        doc["flatProgress"] = flats
+        # What is returned leaves out flats nobody marked on the floor plan. The stored report is not changed.
+        shown = list(flats)
+        drop_unmarked_flats(shown, doc.get("markedFlats") or [], pins)
+        if len(shown) != len(flats):
+            flat_summary, common_summary, overall = finishing_summaries(shown)
+        doc["flatProgress"] = shown
         doc["flatFinishing"] = flat_summary
         doc["commonFinishing"] = common_summary
         if healed or recomputed or abs(float(doc.get("overallProgressPct") or 0.0) - overall) > 0.05:
@@ -1767,6 +1949,7 @@ class ConstructionProgressService:
             if latest and latest.get("flatProgress"):
                 # Same single calculation as the floor dashboard, so the list and the detail never disagree.
                 _flats = list(latest.get("flatProgress") or [])
+                drop_unmarked_flats(_flats, latest.get("markedFlats") or [], list(latest.get("heatmapPins") or []))
                 recompute_flat_finishing_pcts(_flats, latest.get("activityScope"))
                 overall_for_list = finishing_summaries(_flats)[2]
             summaries.append({

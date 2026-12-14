@@ -110,38 +110,52 @@ Important: A blue protective sheet covering the floor indicates completed vitrif
 
 DOOR_FRAMES = """\
 INTERNAL DOOR FRAMES
-What we are looking for: Wooden door frames physically fixed inside internal door openings.
-Identify: Wooden or metal door frames fixed into wall openings, horizontal frame heads, and grouting/filling around frame edges.
-Look for: Frames positioned in bedroom, toilet and kitchen openings.
-Additional cues: Temporary supports, wedges, shims, foam, holdfasts, grouting, and frame alignment and anchoring.
-Just started: Frame is placed inside the opening with temporary supports, or holdfasts/grouting are visible.
-Partially completed: Some door openings have fixed frames, while other openings remain bare.
-Completed: All visible required internal openings have frames fixed in position, properly aligned and with wall gaps packed or grouted.
-Do not mistake these for completed frames:
-- Door shutters without frames.
-- Frames stacked or leaning against walls.
-- Window frames, lift doors or cabinet frames.
-Important: Assess progress based on the number of applicable door openings with installed frames. A frame lying loose inside an opening is not necessarily fixed; look for mechanical anchoring and edge grouting."""
+What we are looking for: Rigid wooden, WPC, or pressed-steel perimeter frames mechanically anchored flush into masonry or blockwork doorway openings (floor-to-lintel height).
+
+High-Contrast Geometric & Material Cues:
+- Three-sided inverted-U perimeter: Two continuous vertical jambs extending down to the finished floor/screed and meeting a horizontal head rail at the top (unlike windows, which sit above a waist-high masonry sill).
+- Color & texture contrast: Dark brown natural timber, reddish-brown primer/woodgrain, or matte grey/black factory-coated steel contrasting sharply against off-white gypsum/punning or grey blockwork.
+- Rebate / step profile: A visible recessed inner lip (door stop/rebate) along the inner edge of the jambs where the shutter will sit.
+
+Physical Anchoring & Perimeter Sealing Cues:
+- Edge grouting / foam: A distinct grey cement-mortar band, white/yellow PU foam strip, or packed plaster border sealing the 10-25 mm gap between the outer frame edge and the wall.
+- Mechanical fasteners: Visible screw heads, recessed wooden plugs, steel holdfast lugs, or temporary diagonal timber/GI bracing props holding the jambs plumb.
+
+Progress Stages:
+Just started: Frame is standing inside the doorway opening with wooden wedges, shims, or diagonal support props, or fresh mortar/foam packing is visible on only one side.
+Partially completed: At least one visible doorway in the room/corridor has a fixed frame, while adjacent required doorways still show raw brick, bare blockwork, or plastered reveals with no timber/metal lining.
+Completed: Every visible internal doorway opening (bedroom, bathroom, kitchen, utility) has a three-sided frame fixed plumb, with perimeter wall gaps fully grouted/sealed and temporary wedges/props removed.
+
+Explicit Exclusion Rules (Do Not Mistake):
+- Raw plastered reveals: Sharp white or grey plaster corners around a doorway opening with no separate wooden or metal frame profile attached.
+- Uninstalled frames: Timber or steel frame sections lying flat on the floor or leaning diagonally against a wall.
+- Windows & shafts: Openings with a bottom sill (windows) or service duct/shaft openings at mid-wall height.
+
+Assessment Anchor: First count total floor-to-lintel doorway openings visible in the frame, then verify how many contain a three-sided lined frame with sealed perimeter joints."""
 
 DOOR_SHUTTERS = """\
-DOOR SHUTTERS (TEMPORARY)
-What we are looking for: Door leaves or temporary plywood/wooden shutters physically fitted to door frames or door panels visible in openings.
-This includes: the main entrance shutter and the internal door shutters.
-Identify:
-- Door leaf or temporary plywood/wooden shutter attached to the frame.
-- Hinges or temporary fixing arrangements fixed to both frame and shutter.
-- Handles, latches, bolts or other visible hardware for internal shutters.
-Just started: A shutter is being positioned inside the frame, or hinge fixing has started.
-Partially completed: Some shutters are hung, while other openings still have only frames. A loosely hung or misaligned shutter is also incomplete.
+DOOR SHUTTERS (TEMPORARY & PERMANENT)
+What we are looking for: Flat vertical door slabs (raw plywood, flush wood, blockboard, or laminated panels) hinged or mechanically fixed inside a door frame so they close off or swing within the opening.
+
+High-Contrast Visual & Spatial Cues:
+- Plane occlusion: The doorway opening is physically blocked (partially or fully) by a solid rectangular vertical panel rather than showing an unobstructed view into the next room or corridor.
+- Surface texture & markings: Raw brown/tan plywood sheets (often showing wood grain, ply layers along the thin edge, or manufacturer stencil stamps), flush wooden panels, or protective plastic-wrapped slabs fitted cleanly inside the jambs.
+- Perimeter reveal gap: A uniform, thin dark shadow line (2-5 mm) separating the rectangular shutter edges from the surrounding door frame.
+- Hardware & fixing points: Metallic butt hinges along one vertical edge, temporary wooden cleats/battens screwed across the frame, or fitted handles, tower bolts, aldrops, and mortise locks on the latch side.
+
+Progress Stages:
+Just started: A shutter leaf is being held or wedged inside a frame with hinges partially screwed in, or temporary wooden battens are being fixed across one opening.
+Partially completed: One or more frames have a shutter fitted, while other visible door frames in the same view remain empty open pass-throughs, or a shutter hangs visibly crooked without latch/hinge completion.
 Completed:
-- Main entrance shutter is hung and aligned in its frame. A temporary shutter is acceptable.
-- Internal shutters are hung in all visible required frames, with hardware fitted and reasonably even gaps.
-Do not mistake these for completed shutters:
-- Shutters leaning against walls.
-- Shutters stacked or wrapped in plastic.
-- Door frames without leaves.
-- A shutter merely placed in the opening without being fixed.
-Important: Assess progress based on the number of applicable openings where temporary shutters are installed. A hung shutter is also evidence that its frame is fixed. However, the presence of a frame alone does not prove that shutter work has started."""
+- Main entrance: Solid or temporary plywood shutter is fitted plumb inside the main frame and covers the full opening.
+- Internal doors: All visible internal door frames contain fitted shutters (temporary plywood or permanent flush doors) with hinges/fasteners secure and even perimeter gaps.
+
+Explicit Exclusion Rules (Do Not Mistake):
+- Empty frames: A finished wooden/metal door frame where you can see straight through the doorway into the room or hallway behind it.
+- Stacked or leaning boards: Plywood sheets or door leaves leaning at an angle against a wall or stacked horizontally on the floor, even if placed right next to a doorway.
+- Loose barricade sheets: A loose plywood board or cardboard sheet merely propped against a doorway without hinges, screws, or frame alignment.
+
+Assessment Anchor: A shutter can only be marked present if a vertical panel sits inside the plane of a fixed frame with aligned edges; seeing straight through an open frame means shutter progress is 0% for that opening."""
 
 WINDOWS = """\
 WINDOWS

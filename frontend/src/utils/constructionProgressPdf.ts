@@ -336,6 +336,7 @@ function buildCoverPage(snapshot: FloorProgressSnapshot, generatedAt: string): s
       <div class="meta-item"><span class="meta-label">Tower</span><span class="meta-value">${escapeHtml(snapshot.towerName)}</span></div>
       <div class="meta-item"><span class="meta-label">Floor</span><span class="meta-value">${escapeHtml(snapshot.floorName)}</span></div>
       <div class="meta-item"><span class="meta-label">Last Inspection</span><span class="meta-value">${escapeHtml(formatDate(snapshot.summaryCards.lastInspection))}</span></div>
+      <div class="meta-item"><span class="meta-label">Analysed</span><span class="meta-value">${escapeHtml(formatDateTime(snapshot.snapshotDate))}</span></div>
     </div>
     <div class="hero-card">
       <div class="hero-progress">

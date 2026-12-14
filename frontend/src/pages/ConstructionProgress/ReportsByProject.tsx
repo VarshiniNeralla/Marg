@@ -5,7 +5,7 @@ import {
 import { ChevronRightRounded, DeleteOutlineRounded, FolderOpenRounded } from '@mui/icons-material';
 import { Link } from 'react-router-dom';
 import { colors } from '@theme/tokens';
-import { formatDate } from '@/utils/dateFormat';
+import { formatDateTime } from '@/utils/dateFormat';
 import { pageSlice } from '@/utils/evidenceImages';
 import type { ReportProjectGroup } from '@/utils/reportGroups';
 import type { FloorSummary } from '@/services/constructionProgressService';
@@ -22,7 +22,7 @@ function progressColor(pct: number | null): string {
 
 function lastAnalysed(value: string | null): string {
   if (!value) return '-';
-  const formatted = formatDate(value);
+  const formatted = formatDateTime(value);
   return formatted === '—' ? '-' : formatted;
 }
 
@@ -119,7 +119,7 @@ function ProjectReports({ group, onDelete }: { group: ReportProjectGroup; onDele
                     />
                   </TableCell>
                   <TableCell sx={{ display: { xs: 'none', md: 'table-cell' }, fontSize: '0.8125rem', color: P.muted }}>
-                    {lastAnalysed(f.lastInspection)}
+                    {lastAnalysed(f.analysedAt ?? null)}
                   </TableCell>
                   <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
                     <Button

@@ -16,7 +16,7 @@ settings = get_settings()
 
 def _client_ip(request) -> str:
     """
-    Key function: prefer the left-most X-Forwarded-For hop (Render/!proxies put
+    Key function: prefer the left-most X-Forwarded-For hop (reverse proxies put
     the real client there), else the socket peer. Used to bucket rate limits.
     """
     xff = request.headers.get("x-forwarded-for")
