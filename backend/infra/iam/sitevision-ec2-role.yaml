@@ -109,6 +109,15 @@ Resources:
                   - logs:DescribeLogStreams
                   - logs:DescribeLogGroups
                 Resource: !Sub arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/sitevision/*
+        # The AI analysis model (LLM_BACKEND=bedrock). Qwen3 VL has no cross-region profile, so it is called in-region.
+        - PolicyName: SiteVisionQwenInvoke
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: InvokeQwen3VlInRegion
+                Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource: !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/qwen.qwen3-vl-235b-a22b
       Tags:
         - Key: Project
           Value: SiteVision

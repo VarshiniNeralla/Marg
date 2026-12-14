@@ -12,8 +12,8 @@ from app.services import bedrock_converse as bc
 
 def _settings(monkeypatch, **over):
     s = get_settings()
-    vals = {"LLM_BACKEND": "bedrock", "BEDROCK_MODEL_ID": "apac.amazon.nova-pro-v1:0",
-            "BEDROCK_REGION": "ap-south-1", "BEDROCK_MAX_OUTPUT_TOKENS": 10000, "VLLM_MAX_RETRIES": 2}
+    vals = {"LLM_BACKEND": "bedrock", "BEDROCK_MODEL_ID": "qwen.qwen3-vl-235b-a22b",
+            "BEDROCK_REGION": "ap-south-1", "BEDROCK_MAX_OUTPUT_TOKENS": 8000, "VLLM_MAX_RETRIES": 2}
     vals.update(over)
     for k, v in vals.items():
         monkeypatch.setattr(s, k, v)
@@ -47,7 +47,7 @@ def test_request_has_system_text_image_and_json_instruction(monkeypatch):
         "temperature": 0.1, "max_tokens": 512, "response_format": {"type": "json_object"},
     }, s)
 
-    assert req["modelId"] == "apac.amazon.nova-pro-v1:0"
+    assert req["modelId"] == "qwen.qwen3-vl-235b-a22b"
     assert req["inferenceConfig"] == {"maxTokens": 512, "temperature": 0.1}
     assert req["system"][0] == {"text": "You are a construction analyst."}
     assert "JSON" in req["system"][-1]["text"]                       # JSON mode is requested through the prompt
@@ -66,7 +66,7 @@ def test_no_json_instruction_when_not_requested(monkeypatch):
 def test_output_tokens_are_capped_at_the_model_limit(monkeypatch):
     s = _settings(monkeypatch)
     req = bc.to_converse_request({"messages": [{"role": "user", "content": "hi"}], "max_tokens": 20000}, s)
-    assert req["inferenceConfig"]["maxTokens"] == 10000              # Nova Pro rejects 20000
+    assert req["inferenceConfig"]["maxTokens"] == 8000               # Qwen3 VL allows at most 8000
 
 
 def test_consecutive_same_role_messages_are_merged(monkeypatch):
@@ -130,7 +130,7 @@ async def test_chat_completion_returns_an_openai_shaped_body(monkeypatch):
     body = await bc.chat_completion({"messages": [{"role": "user", "content": "hi"}]}, s)
     assert body["choices"][0]["message"]["content"] == '{"a": 1}'
     assert body["usage"] == {"prompt_tokens": 7, "completion_tokens": 4, "total_tokens": 11}
-    assert fake.calls[0]["modelId"] == "apac.amazon.nova-pro-v1:0"
+    assert fake.calls[0]["modelId"] == "qwen.qwen3-vl-235b-a22b"
 
 
 def _client_error(code):
@@ -201,7 +201,7 @@ async def test_vision_client_uses_bedrock_and_retries_throttling(monkeypatch):
     provider = VllmVisionProvider(s)
     result = await provider.read_flat_labels(image_b64=base64.b64encode(_jpeg()).decode(), mime="image/jpeg")
     assert result.content == {"flats": ["601"]}
-    assert result.model == "apac.amazon.nova-pro-v1:0" and result.total_tokens == 8
+    assert result.model == "qwen.qwen3-vl-235b-a22b" and result.total_tokens == 8
     assert len(calls) == 2
 
 
@@ -232,7 +232,7 @@ async def test_construction_progress_client_uses_bedrock(monkeypatch):
     provider = VllmConstructionProgressProvider(s)
     usage: dict = {}
     out = await provider._chat_completion({"messages": [{"role": "user", "content": "x"}]}, log_label="t", usage_out=usage)
-    assert out == {"activities": []} and usage["total_tokens"] == 8 and provider._model == "apac.amazon.nova-pro-v1:0"
+    assert out == {"activities": []} and usage["total_tokens"] == 8 and provider._model == "qwen.qwen3-vl-235b-a22b"
     assert len(calls) == 1
 
 
@@ -245,7 +245,7 @@ async def test_drishti_client_uses_bedrock_and_wraps_failures(monkeypatch):
     monkeypatch.setattr(bc, "chat_completion", chat)
     usage: dict = {}
     assert await dl.chat_completion_json("sys", "user", settings=s, usage_out=usage) == {"answer": "ok"}
-    assert usage["model"] == "apac.amazon.nova-pro-v1:0" and usage["usage"]["total_tokens"] == 8
+    assert usage["model"] == "qwen.qwen3-vl-235b-a22b" and usage["usage"]["total_tokens"] == 8
 
     chat, _ = _fake_chat([bc.BedrockChatError("denied", retryable=False)])
     monkeypatch.setattr(bc, "chat_completion", chat)
@@ -258,3 +258,25 @@ def test_clients_keep_the_http_path_when_bedrock_is_off(monkeypatch):
 
     s = _settings(monkeypatch, LLM_BACKEND="")
     assert VllmVisionProvider(s)._use_bedrock is False
+
+
+# -- the production model is Qwen3 VL 235B, and the instance role is allowed to call exactly that model ---------------
+
+def test_defaults_are_qwen3_vl_with_its_8000_token_output_cap():
+    fields = Settings.model_fields
+    assert fields["BEDROCK_MODEL_ID"].default == "qwen.qwen3-vl-235b-a22b"
+    assert fields["BEDROCK_MAX_OUTPUT_TOKENS"].default == 8000
+    assert fields["BEDROCK_REGION"].default == "ap-south-1"
+
+
+def test_the_ec2_role_template_allows_invoking_exactly_the_default_model_in_region():
+    from pathlib import Path
+
+    template = (Path(__file__).resolve().parents[2] / "infra" / "iam" / "sitevision-ec2-role.yaml").read_text(encoding="utf-8")
+    model = Settings.model_fields["BEDROCK_MODEL_ID"].default
+    assert "PolicyName: SiteVisionQwenInvoke" in template
+    assert "Action: bedrock:InvokeModel" in template
+    # One model, one region: no wildcard on the model or the action.
+    assert f"arn:aws:bedrock:${{AWS::Region}}::foundation-model/{model}" in template
+    block = template.split("PolicyName: SiteVisionQwenInvoke", 1)[1].split("Tags:", 1)[0]
+    assert "*" not in block

@@ -3,7 +3,7 @@ Amazon Bedrock (Converse API) backend for the OpenAI-shaped chat calls the AI fe
 
 The three AI clients (construction-progress analysis, vision/flat-label extraction and the Drishti assistant) build an
 OpenAI-style chat payload. With ``LLM_BACKEND=bedrock`` they hand that same payload to ``chat_completion`` here, which
-sends it to a Bedrock model (Amazon Nova Pro by default) through the instance's IAM role - no API key is stored - and
+sends it to a Bedrock model (Qwen3 VL 235B by default) through the instance's IAM role - no API key is stored - and
 returns an OpenAI-shaped body, so each client's own parsing, retries and logging stay exactly as they are.
 """
 from __future__ import annotations
