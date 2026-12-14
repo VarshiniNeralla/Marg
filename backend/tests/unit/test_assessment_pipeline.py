@@ -80,7 +80,7 @@ def test_prompt_checklist_carries_the_activity_specific_rules():
     text = _activities_checklist_text([windows], surface_group="openings")
     assert "flat.windows_43" in text
     assert "Proof needed" in text
-    assert "NOT proof" in text or "Not proof" in text or "not proof" in text.lower()
+    assert "Do not mistake these for completed windows" in text   # the guide's look-alike warnings reach the model
 
 
 # -- pipeline ------------------------------------------------------------------------------------------------

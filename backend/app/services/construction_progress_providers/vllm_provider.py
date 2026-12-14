@@ -79,7 +79,7 @@ from app.services.construction_progress_providers.progress_aggregation import (
 from app.services.construction_progress_providers.sequence_inference import (
     WATERPROOFING_ID,
     apply_sequence_inference,
-    apply_wet_area_tiling_rule,
+    apply_tile_rules,
 )
 
 # A capture the model itself was unsure about (weak/indirect/partial view)
@@ -1021,9 +1021,9 @@ class VllmConstructionProgressProvider(ConstructionProgressProvider):
         wp_def = activities_by_id.get(WATERPROOFING_ID)
         for (_flat, _room), unit_map in per_unit_best.items():
             apply_sequence_inference(unit_map)
-            # Project rule: laid tiles in a toilet / balcony / utility / sit-out mean its waterproofing is done.
-            if wp_def is not None and _activity_applies_to_room(wp_def, _room):
-                apply_wet_area_tiling_rule(unit_map)
+            # Project visual guide: tiles / blue protective sheet mean the screed is done, the flooring is completed
+            # (sheet) and, in a toilet / balcony / utility / sit-out, the waterproofing is done.
+            apply_tile_rules(unit_map, wet_area=wp_def is not None and _activity_applies_to_room(wp_def, _room))
         _merge_components_per_unit(per_unit_best, activities)
 
         # -- Split into strict / lenient dicts by confidence --------------------
@@ -1371,15 +1371,18 @@ class VllmConstructionProgressProvider(ConstructionProgressProvider):
             f"{metadata_block}\n\n"
             f"{location_line}\n\n"
             f"{checklist_text}\n\n"
-            f"Score each activity above using ONLY the {len(views)} photo(s) below. "
-            f"Return continuous completion_pct = (completed observable scope / "
-            f"total observable relevant scope) × 100. Prefer \"not_visible\" "
-            f"(completion_pct 0) when the activity's surface is not shown. "
+            f"Assess each activity above using ONLY the {len(views)} photo(s) below, and follow the PROJECT VISUAL "
+            f"GUIDE written under each activity exactly: look for every cue it lists in every view, check the "
+            f"'Do not mistake these' list before crediting anything, and judge the extent of the work "
+            f"(completed observable scope / total observable relevant scope), not how finished the room looks. "
+            f"Give a state and a scope_done_band (do not write a percentage; the server converts them). "
+            f"Prefer \"not_visible\" when the activity's surface is not shown. "
             f"For each activity answer present (yes/no/unclear) and name the element you see first; "
-            f"classify evidence_class; score only this activity's observable "
-            f"completed scope (not how finished the room looks). "
-            f"Never score from a smooth or white surface alone. "
-            f"Do not infer, fill-forward, or use material presence as install. "
+            f"classify evidence_class. "
+            f"A smooth or white surface is not evidence of putty, paint or any other stage by itself; the only "
+            f"exception is Gypsum Punning Works, where white, smooth, uniformly finished walls are the main evidence. "
+            f"Do not infer, fill-forward, or use material presence as install, except where an activity's guide gives "
+            f"a project rule (tiles or a blue protective sheet over a floor, tiling in a wet area). "
             f"Evidence sentence must be factual production scope — no review commentary. "
             f"Follow the JSON schema in the system message exactly."
         )

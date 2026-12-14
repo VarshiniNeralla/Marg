@@ -303,9 +303,9 @@ def test_pipeline_gypsum_room_toilet_dado_and_no_false_ceiling_in_the_report():
 # -- the full per-activity visual guide reaches the prompt ------------------------------------------------
 
 _GUIDE_CUES = {
-    "flat.floor_screed_1": ("blue protective sheet", "tiling", "rails removed"),
+    "flat.floor_screed_1": ("blue protective sheet", "tiling", "rails have been removed"),
     "flat.mep_ceiling_services_plumbing_fire_gas_3": ("below the ceiling slab", "conduit", "outlet", "concealment alone"),
-    "flat.wall_punning_4": ("white", "smooth", "worker", "putty", "bare block"),
+    "flat.wall_punning_4": ("white", "smooth", "worker", "putty", "bare brick"),
     "flat.waterproofing_8": ("tiling", "drain"),
     "flat.toilet_utility_balcony_flooring_14": ("blue protective sheet", "slope"),
     "flat.toilet_utility_dado_15": ("grout", "adhesive"),
@@ -403,8 +403,7 @@ def test_model_is_told_tiles_are_the_nameable_element_for_waterproofing():
     prompt = vp._SYSTEM_PROMPT
     assert "Exception for Waterproofing Works" in prompt and "floor tiles" in prompt
     block = ar.render_rule_block("flat.waterproofing_8").lower()
-    assert "step 1" in block and "tiling" in block and "balcony" in block
-    assert len(ar.render_rule_block("flat.waterproofing_8")) <= ar._MAX_BLOCK_CHARS + 40
+    assert "first check whether the floor" in block and "tiled" in block and "balcony" in block
 
 
 def test_pipeline_waterproofing_is_credited_in_toilet_balcony_and_utility_but_not_dry_rooms():

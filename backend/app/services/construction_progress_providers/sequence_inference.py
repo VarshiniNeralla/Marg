@@ -128,30 +128,49 @@ def apply_sequence_inference(unit: dict[str, dict[str, Any]]) -> list[str]:
 
 
 # ---------------------------------------------------------------------------------------------------------
-# Project rule: tiling in a wet area means its waterproofing was done
+# Project visual-guide rules about tiles and the blue protective sheet
 # ---------------------------------------------------------------------------------------------------------
-# Waterproofing is applied to the WHOLE wet-room floor (and turned up the walls) before the first tile is laid,
-# and it disappears under the tiles. So once tiles are on the floor of a toilet, balcony, utility or sit-out
-# (or on the toilet walls), the coating cannot be seen any more and its absence from the photo means nothing.
-# The generic graph edge only passes on the tiling PERCENTAGE (a half-tiled floor -> half-waterproofed), which
-# understates waterproofing the moment tiling starts. This rule lifts it to 100 and marks it as inferred.
+# From the project guide:
+#   * Floor tiling completed or in progress, tiles being laid, or a blue protective sheet over the floor all mean the
+#     screed is done (the screed lies under every tile, so it cannot be missing once tiles are down).
+#   * In a toilet, balcony, utility or sit-out, laid tiles mean the waterproofing was done: the coating is applied to the
+#     whole floor before the first tile and then disappears under it.
+#   * A blue protective sheet laid over the floor means the flooring is completed (toilet and vitrified). A loose,
+#     generic or unidentifiable sheet is NOT that: it stays unknown.
+# The generic graph edges only pass on the tiling PERCENTAGE (a half-tiled floor -> half the screed), which understates
+# these the moment tiling starts, so these rules lift them to 100 and mark them as inferred. The direct reading is kept.
 
+SCREED_ID = "flat.floor_screed_1"
 WATERPROOFING_ID = "flat.waterproofing_8"
-TOILET_TILING_IDS = ("flat.toilet_utility_balcony_flooring_14", "flat.toilet_utility_dado_15")
+TOILET_FLOORING_ID = "flat.toilet_utility_balcony_flooring_14"
+TOILET_DADO_ID = "flat.toilet_utility_dado_15"
+VITRIFIED_ID = "flat.vitrified_flooring_16"
+TOILET_TILING_IDS = (TOILET_FLOORING_ID, TOILET_DADO_ID)
+FLOOR_TILING_IDS = (TOILET_FLOORING_ID, VITRIFIED_ID)
+_TILE_SIGNAL_IDS = (SCREED_ID, WATERPROOFING_ID, TOILET_FLOORING_ID, VITRIFIED_ID)
 
-_TILE_WORDS = ("tile", "tiling", "tiled", "grout", "protective sheet")
-# Tiles that are only stored or about to be used are not tiling work.
-_NOT_LAID_WORDS = ("stack", "stored", "storage", "leaning", "boxes", "box of", "pile", "bundle", "packing", "adhesive only")
+_TILE_WORDS = ("tile", "tiling", "tiled", "grout", "protective sheet", "blue sheet")
+# Tiles that are only stored, boxed or about to be used are not tiling work; adhesive alone is not a tile.
+_NOT_LAID_WORDS = ("stack", "stored", "storage", "leaning", "boxes", "box of", "pile", "bundle", "packing", "adhesive")
+_NEGATION_STARTS = ("no ", "not ", "without ", "absence of", "lack of", "missing", "none")
+_NEGATION_ANYWHERE = ("no visible", "not visible", "not seen", "not laid", "not installed", "absent")
+# A sheet that cannot be told apart from packaging or that is not lying on a finished floor proves nothing.
+_NOT_A_PROTECTIVE_SHEET = ("loose", "unidentif", "generic", "packaging", "debris", "torn", "unverified", "not blue", "no blue", "cannot")
+
+
+def _usable_indicators(indicators: Any) -> list[str]:
+    out: list[str] = []
+    for raw in indicators or ():
+        text = str(raw or "").strip().lower()
+        if not text or text.startswith(_NEGATION_STARTS) or any(m in text for m in _NEGATION_ANYWHERE):
+            continue
+        out.append(text)
+    return out
 
 
 def indicates_laid_tiles(indicators: Any) -> bool:
     """True when at least one non-negated indicator names tiles that are laid (not stacked, stored or leaning)."""
-    for raw in indicators or ():
-        text = str(raw or "").strip().lower()
-        if not text or text.startswith(("no ", "not ", "without ", "absence of", "lack of", "missing", "none")):
-            continue
-        if any(m in text for m in ("no visible", "not visible", "not seen", "not laid", "not installed", "absent")):
-            continue
+    for text in _usable_indicators(indicators):
         if any(w in text for w in _NOT_LAID_WORDS):
             continue
         if any(w in text for w in _TILE_WORDS):
@@ -159,59 +178,137 @@ def indicates_laid_tiles(indicators: Any) -> bool:
     return False
 
 
+def names_blue_protective_sheet(indicators: Any) -> bool:
+    """True when an indicator names a BLUE protective sheet over the floor (not a loose / generic / unidentifiable one)."""
+    for text in _usable_indicators(indicators):
+        if "blue" in text and "sheet" in text and not any(w in text for w in _NOT_A_PROTECTIVE_SHEET):
+            return True
+    return False
+
+
+def _evidence_of(entry: dict[str, Any]) -> list[str]:
+    return list(entry.get("evidence_ids") or ([entry["capture_id"]] if entry.get("capture_id") else []))
+
+
+def _credit_full(unit: dict[str, dict[str, Any]], target_id: str, driver: dict[str, Any], why: str, *, driver_id: str) -> None:
+    """Set one activity of the room to 100 as INFERRED, keeping the directly observed reading in direct_pct."""
+    ids = _evidence_of(driver)
+    target = unit.get(target_id)
+    if target is None:
+        unit[target_id] = target = {"indicators_found": [], "indicators_missing": []}
+    elif target.get("pct") is not None and target.get("detection") != DETECTION_INFERRED:
+        target["direct_pct"] = float(target["pct"])
+    target.update({
+        "pct": 100.0,
+        "conf": max(float(target.get("conf") or 0.0), min(max(float(driver.get("conf") or 0.0), 60.0), 70.0)),
+        "status": status_for_pct(100.0),
+        "detection": DETECTION_INFERRED,
+        "inferred_from": driver_id,
+        "evidence": why,
+        "explanation": why,
+        "evidence_ids": ids,
+        "capture_id": ids[0] if ids else "",
+        "views": list(driver.get("views") or []),
+        "last_captured_at": driver.get("last_captured_at"),
+        "review_required": False,
+        "review_reason": "",
+    })
+
+
+def _already_complete(entry: dict[str, Any] | None) -> bool:
+    return entry is not None and entry.get("pct") is not None and float(entry["pct"]) >= 100.0
+
+
+def apply_blue_sheet_rule(unit: dict[str, dict[str, Any]]) -> bool:
+    """A blue protective sheet over the floor means the toilet / vitrified flooring is completed. In place."""
+    sheet_driver_id = next(
+        (aid for aid in _TILE_SIGNAL_IDS if unit.get(aid) is not None and names_blue_protective_sheet(unit[aid].get("indicators_found"))),
+        None,
+    )
+    if sheet_driver_id is None:
+        return False
+    driver = unit[sheet_driver_id]
+    changed = False
+    for aid in FLOOR_TILING_IDS:
+        entry = unit.get(aid)
+        if entry is None or _already_complete(entry):
+            continue
+        entry_ids = _evidence_of(entry) or _evidence_of(driver)
+        if entry.get("pct") is not None and entry.get("detection") != DETECTION_INFERRED:
+            entry["direct_pct"] = float(entry["pct"])
+        why = "A blue protective sheet covers the finished floor, so the flooring is completed (project rule)."
+        entry.update({
+            "pct": 100.0, "status": status_for_pct(100.0), "evidence": why, "explanation": why,
+            "conf": max(float(entry.get("conf") or 0.0), 60.0), "evidence_ids": entry_ids,
+            "capture_id": entry_ids[0] if entry_ids else "", "review_required": False, "review_reason": "",
+        })
+        changed = True
+    return changed
+
+
+def _floor_tile_driver(unit: dict[str, dict[str, Any]]) -> tuple[str, dict[str, Any]] | None:
+    """The activity that shows tiles on the floor of this room: a reliable flooring reading above 0, or a reading whose
+    own indicators name laid tiles or a blue protective sheet."""
+    for aid in FLOOR_TILING_IDS:
+        entry = unit.get(aid)
+        if entry is not None and _driver_ok(entry, allow_inferred=False):
+            return aid, entry
+    for aid in _TILE_SIGNAL_IDS:
+        entry = unit.get(aid)
+        if entry is not None and (indicates_laid_tiles(entry.get("indicators_found")) or names_blue_protective_sheet(entry.get("indicators_found"))):
+            return aid, entry
+    return None
+
+
+def apply_screed_tiling_rule(unit: dict[str, dict[str, Any]]) -> bool:
+    """Floor tiles laid, being laid, or a blue protective sheet over the floor mean the screed is completed. In place."""
+    if _already_complete(unit.get(SCREED_ID)):
+        return False
+    found = _floor_tile_driver(unit)
+    if found is None:
+        return False
+    driver_id, driver = found
+    why = (
+        f"Inferred from {_label(driver_id)}: tiles are laid or being laid on this floor (or a blue protective sheet covers it), "
+        "so the screed beneath is completed (project rule)."
+    )
+    _credit_full(unit, SCREED_ID, driver, why, driver_id=driver_id)
+    return True
+
+
 def apply_wet_area_tiling_rule(unit: dict[str, dict[str, Any]]) -> bool:
     """Credit the waterproofing of ONE wet room as completed when tiles are laid there. In place.
 
     The room must already be known to be a wet area (the caller checks the activity applies to it). Evidence, any of:
       * toilet floor tiling or toilet wall tiling directly detected above 0% with reliable confidence;
-      * a waterproofing reading whose indicators name laid tiles (this is the only signal for a balcony, utility
-        or sit-out, which have no tiling activity of their own).
+      * a reading in this room whose indicators name laid tiles or a blue protective sheet (the only signal a balcony,
+        utility or sit-out has, as they have no tiling activity of their own).
     Returns True when the waterproofing entry was raised.
     """
-    driver_ids = [
-        aid for aid in TOILET_TILING_IDS
-        if unit.get(aid) is not None and _driver_ok(unit[aid], allow_inferred=False)
-    ]
-    target = unit.get(WATERPROOFING_ID)
-    tile_signal = target is not None and indicates_laid_tiles(target.get("indicators_found"))
-    if not driver_ids and not tile_signal:
+    if _already_complete(unit.get(WATERPROOFING_ID)):
         return False
-    if target is not None and target.get("pct") is not None and float(target["pct"]) >= 100.0:
-        return False
-
-    if driver_ids:
-        driver = unit[driver_ids[0]]
-        driver_ids_list = list(driver.get("evidence_ids") or ([driver["capture_id"]] if driver.get("capture_id") else []))
-        why = f"Inferred from {_label(driver_ids[0])}: tiling means waterproofing was completed beneath it (project rule)."
-        conf = min(float(driver.get("conf") or 0.0), 70.0)
-        views = list(driver.get("views") or [])
-        captured = driver.get("last_captured_at")
-    else:
-        driver_ids_list = list(target.get("evidence_ids") or ([target["capture_id"]] if target.get("capture_id") else []))
-        why = "Inferred from the tiles laid on this wet-area floor: tiling means waterproofing was completed beneath it (project rule)."
-        conf = max(float(target.get("conf") or 0.0), 60.0)
-        views = list(target.get("views") or [])
-        captured = target.get("last_captured_at")
-
-    if target is None:
-        unit[WATERPROOFING_ID] = target = {
-            "indicators_found": [], "indicators_missing": [], "review_required": False, "review_reason": "",
-        }
-    elif target.get("pct") is not None and target.get("detection") != DETECTION_INFERRED:
-        target["direct_pct"] = float(target["pct"])
-    target.update({
-        "pct": 100.0,
-        "conf": conf,
-        "status": status_for_pct(100.0),
-        "detection": DETECTION_INFERRED,
-        "inferred_from": driver_ids[0] if driver_ids else WATERPROOFING_ID,
-        "evidence": why,
-        "explanation": why,
-        "evidence_ids": driver_ids_list,
-        "capture_id": driver_ids_list[0] if driver_ids_list else "",
-        "views": views,
-        "last_captured_at": captured,
-        "review_required": False,
-        "review_reason": "",
-    })
+    driver_id: str | None = next(
+        (aid for aid in TOILET_TILING_IDS if unit.get(aid) is not None and _driver_ok(unit[aid], allow_inferred=False)),
+        None,
+    )
+    driver = unit[driver_id] if driver_id else None
+    if driver is None:
+        found = _floor_tile_driver(unit)
+        if found is None:
+            return False
+        driver_id, driver = found
+    why = (
+        f"Inferred from {_label(driver_id)}: tiling means waterproofing was completed beneath it (project rule)."
+        if driver_id in TOILET_TILING_IDS
+        else "Inferred from the tiles laid on this wet-area floor: tiling means waterproofing was completed beneath it (project rule)."
+    )
+    _credit_full(unit, WATERPROOFING_ID, driver, why, driver_id=driver_id)
     return True
+
+
+def apply_tile_rules(unit: dict[str, dict[str, Any]], *, wet_area: bool) -> None:
+    """All of the project's tile / blue-sheet rules for one room, in the order that lets each feed the next."""
+    apply_blue_sheet_rule(unit)
+    apply_screed_tiling_rule(unit)
+    if wet_area:
+        apply_wet_area_tiling_rule(unit)

@@ -151,9 +151,9 @@ class Settings(MediaSdkSettings):  # stitching/MediaSDK fields live in MediaSdkS
     # "bedrock" sends the same chat calls to Amazon Bedrock (Converse API) using the instance IAM role - no key.
     LLM_BACKEND: str = ""
     BEDROCK_REGION: str = "ap-south-1"
-    BEDROCK_MODEL_ID: str = "apac.amazon.nova-pro-v1:0"
-    # Nova Pro rejects requests above 10,000 output tokens; the AI clients ask for up to 20,000.
-    BEDROCK_MAX_OUTPUT_TOKENS: int = 10000
+    BEDROCK_MODEL_ID: str = "qwen.qwen3-vl-235b-a22b"
+    # Qwen3 VL allows at most 8,000 output tokens (Nova Pro allowed 10,000); the AI clients ask for up to 20,000.
+    BEDROCK_MAX_OUTPUT_TOKENS: int = 8000
 
     # Construction-progress floor analysis (Flat Finishing). Default stays local
     # vLLM; set to "hybrid" or "anthropic" once ANTHROPIC_API_KEY is configured.

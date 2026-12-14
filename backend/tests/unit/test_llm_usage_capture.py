@@ -16,8 +16,8 @@ def _body(text, p=10, c=5):
 
 def _settings(monkeypatch):
     s = get_settings()
-    for k, v in {"LLM_BACKEND": "bedrock", "BEDROCK_MODEL_ID": "apac.amazon.nova-pro-v1:0",
-                 "BEDROCK_REGION": "ap-south-1", "BEDROCK_MAX_OUTPUT_TOKENS": 10000, "VLLM_MAX_RETRIES": 1}.items():
+    for k, v in {"LLM_BACKEND": "bedrock", "BEDROCK_MODEL_ID": "qwen.qwen3-vl-235b-a22b",
+                 "BEDROCK_REGION": "ap-south-1", "BEDROCK_MAX_OUTPUT_TOKENS": 8000, "VLLM_MAX_RETRIES": 1}.items():
         monkeypatch.setattr(s, k, v)
     return s
 
@@ -67,7 +67,7 @@ async def test_successful_drishti_call_is_counted_once(monkeypatch):
     monkeypatch.setattr(bc, "chat_completion", chat)
     with capture_usage() as cap:
         await dl.chat_completion_json("sys", "user", settings=s)
-    assert (cap.calls, cap.total_tokens, cap.model) == (1, 48, "apac.amazon.nova-pro-v1:0")
+    assert (cap.calls, cap.total_tokens, cap.model) == (1, 48, "qwen.qwen3-vl-235b-a22b")
 
 
 @pytest.mark.asyncio

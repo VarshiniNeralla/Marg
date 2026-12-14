@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from app.services.construction_progress_providers import activity_rules as ar
+from app.services.construction_progress_providers.visual_guide import GUIDE_BY_ID
 
 _FIELDS = (
     "objects_to_find",
@@ -131,8 +132,12 @@ def test_render_block(rid):
     text = ar.render_rule_block(rid)
     first = text.splitlines()[0]
     assert first == f"- {rid} - {ar.RULES[rid].label}"
-    assert len(text) < 1700
-    assert "NOT proof" in text and "Scope:" in text and "Proof needed" in text
+    assert "Scope:" in text and "Proof needed" in text
+    if rid in GUIDE_BY_ID:
+        # The project guide is sent whole: it is never trimmed to fit a budget.
+        assert "PROJECT VISUAL GUIDE" in text
+    else:
+        assert len(text) < 1700 and "NOT proof" in text
 
 
 def test_ascii_only():

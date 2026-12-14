@@ -23,6 +23,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from app.services.construction_progress_providers.visual_guide import guide_text_for
+
 
 @dataclass(frozen=True)
 class ActivityRule:
@@ -913,22 +915,22 @@ _FALSE_CEILING_PROOF = (
 )
 
 PROOF_INDICATORS: dict[str, tuple[str, ...]] = {
-    "flat.floor_screed_1": ("screed", "tile", "tiling", "blue protective sheet", "protective sheet", "levelled", "leveled", "cement-sand", "sand-cement", "sand cement", "rail", "level peg", "trowel"),
+    "flat.floor_screed_1": ("screed", "tile", "tiling", "blue protective sheet", "blue sheet", "protective sheet", "levelled", "leveled", "cement-sand", "sand-cement", "sand cement", "rail", "level peg", "trowel"),
     "flat.mep_ceiling_services_plumbing_fire_gas_3": _PIPE_PROOF + ("gas line",),
     "flat.plumbing_pvc_waterline_7": ("pipe", "stub", "elbow", "chase", "cpvc", "pvc", "tee", "floor trap"),
-    "flat.ceiling_punning_2": _PLASTER_PROOF,
+    "flat.ceiling_punning_2": _PLASTER_PROOF + ("smooth", "uniform", "shuttering", "honeycomb", "worker", "gypsum"),
     "flat.wall_punning_4": _WALL_FINISH_PROOF,
     "flat.waterproofing_8": ("waterproof", "coating", "membrane", "tile", "tiling", "dado", "drain", "slurry", "upturn", "bund", "ponding", "brush", "grout", "protective sheet"),
-    "flat.toilet_utility_balcony_flooring_14": ("tile", "blue protective sheet", "protective sheet", "grout", "joint", "spacer", "adhesive", "bedding"),
+    "flat.toilet_utility_balcony_flooring_14": ("tile", "blue protective sheet", "blue sheet", "protective sheet", "grout", "joint", "spacer", "adhesive", "bedding", "slope"),
     "flat.toilet_utility_dado_15": ("tile", "joint", "spacer", "adhesive", "dado", "grout"),
-    "flat.vitrified_flooring_16": ("tile", "vitrified", "blue protective sheet", "protective sheet", "grout", "porcelain", "joint", "spacer", "skirting"),
+    "flat.vitrified_flooring_16": ("tile", "vitrified", "blue protective sheet", "blue sheet", "protective sheet", "grout", "porcelain", "joint", "spacer", "skirting", "threshold", "bedding", "alignment"),
     "flat.internal_door_frames_18": ("frame", "jamb", "shim", "wedge", "holdfast", "head", "anchor", "grout"),
     "flat.main_door_shutter_fixing_temporary_21": ("shutter", "leaf", "hinge", "hung", "bolt", "lock", "plywood", "panel"),
     "flat.internal_door_shutter_fixing_with_hardware_22": ("shutter", "leaf", "hinge", "hung", "latch", "handle", "bolt", "plywood", "panel", "temporary"),
     "flat.false_ceiling_boxing_24": _FALSE_CEILING_PROOF,
     "flat.electrical_wiring_23": ("conduit", "box", "wire", "cable", "fan hook", "mcb", "chase"),
     "flat.gypsum_41": _WALL_FINISH_PROOF + ("board joint", "screw head", "jointing", "tape", "joint compound"),
-    "flat.windows_43": ("window", "glazing", "glass", "ventilator", "sash", "frame", "gasket", "sealant", "casement", "sliding"),
+    "flat.windows_43": ("window", "glazing", "glazed", "glass", "ventilator", "sash", "frame", "gasket", "weatherstrip", "sealant", "foam", "casement", "sliding", "track", "mullion", "transom", "upvc", "aluminium", "aluminum", "handle", "lock", "pane", "protective film", "protective sheet"),
     "flat.railing_42": ("railing", "handrail", "post", "baluster", "balustrade", "glass panel", "rail"),
     "flat.putty_39": _PUTTY_PROOF,
     "flat.paint_40": _PAINT_PROOF,
@@ -1065,10 +1067,33 @@ def _build_block(rule: ActivityRule, counts: tuple[int, ...]) -> str:
     return "\n".join(lines)
 
 
+def _build_guide_block(rule: ActivityRule, guide: str) -> str:
+    """The project's visual cue guide, word for word and never trimmed, plus the server-side proof rule."""
+    lines = [
+        f"- {rule.activity_id} - {rule.label}",
+        "  PROJECT VISUAL GUIDE for this activity. Read ALL of it, look for EVERY cue in EVERY view, then judge the "
+        "actual extent of the work (not the first cue you find):",
+    ]
+    lines.extend(f"    {ln}" if ln.strip() else "" for ln in guide.splitlines())
+    if rule.scope_note:
+        lines.append(f"  Scope: {rule.scope_note}")
+    if rule.proof_indicators:
+        lines.append(
+            "  Proof needed: name at least one of these in indicators_found, else unable_to_determine: "
+            + ", ".join(rule.proof_indicators[:10])
+        )
+    if rule.concealed_when_finished:
+        lines.append("  Concealed once finished: never claim direct verification when covered (except where the guide says tiling proves it).")
+    return "\n".join(lines)
+
+
 def render_rule_block(activity_id: str) -> str:
     rule = RULES.get(activity_id)
     if rule is None:
         return f"- {activity_id} - {activity_id}"
+    guide = guide_text_for(activity_id)
+    if guide:
+        return _build_guide_block(rule, guide)
     counts = [5, 3, 3, 3, 5, 3, 6]
     block = _build_block(rule, tuple(counts))
     # Trim the longest lists one bullet at a time until the block fits the budget.
