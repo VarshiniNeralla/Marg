@@ -56,7 +56,7 @@ function resolveBaseUrl(): string {
     // Fail loudly — a prod bundle pointing at localhost is never correct.
     throw new Error(
       '[config] VITE_API_BASE_URL is not set for this production build. ' +
-        'Set it (e.g. https://your-api.onrender.com) in the deploy environment ' +
+        'Set it (e.g. https://sitevision.sitesurelabs.com) in the deploy environment ' +
         'before building, or all API calls will fail.'
     );
   }
@@ -67,10 +67,10 @@ function resolveBaseUrl(): string {
   return 'http://localhost:8002';
 }
 
-/** Base origin of the backend, e.g. "https://sitevision-api.onrender.com" (no trailing slash). */
+/** Base origin of the backend, e.g. "https://sitevision.sitesurelabs.com" (no trailing slash). */
 export const API_BASE_URL = resolveBaseUrl();
 
-/** Full API v1 prefix, e.g. "https://sitevision-api.onrender.com/api/v1". */
+/** Full API v1 prefix, e.g. "https://sitevision.sitesurelabs.com/api/v1". */
 export const API_V1_URL = `${API_BASE_URL}/api/v1`;
 
 /**

@@ -28,7 +28,6 @@ In plain terms, it lets a construction company:
 ```
 virtual_room_tour/
 ├── .env                          # root-level env (not read for values; git-ignored)
-├── render.yaml                   # Render.com deploy config for both services
 ├── README.md                     # user-facing workflow doc ("SiteVision" branding)
 ├── style.md                      # design-token doc — references a DIFFERENT/older
 │                                  #   frontend structure ("Defectra" branding, plain
@@ -630,14 +629,12 @@ Binary, but **never hard-deleted** — revocation sets `is_active=False` + `revo
 
 ## 21. Deployment Architecture
 
-- **`render.yaml`** (repo root, Confirmed full read): two Render.com services.
-  - `sitevision-frontend` — static site, `rootDir: frontend`, `npm install && npm run build`, publishes `dist`, SPA rewrite (`/* → /index.html`). Build-time env vars (`VITE_*`) must be set in the Render dashboard since Vite inlines them at build time.
-  - `sitevision-api` — Python web service, `rootDir: backend`, `pip install -r requirements.txt` + `uvicorn app.main:app --host 0.0.0.0 --port $PORT`, health check `/health`. Hardcodes `APP_ENV=production`/`DEBUG=false`; all secrets (`MONGO_URI`, `JWT_SECRET`, `JWT_REFRESH_SECRET`, Cloudinary creds, `REDIS_URL`, SMTP creds) are `sync: false` (set in dashboard, not in the file).
-  - **Note**: `render.yaml` says `pip install -r requirements.txt`, but the actual Python dependency manifest in the repo is `pyproject.toml`/`uv.lock` (uv-based) — **no `requirements.txt` was found in `backend/`** (flagged as a likely deploy-config drift, §25).
-- **`frontend/vercel.json`** — a minimal alternate static-hosting config (SPA rewrite only), suggesting the frontend can also be deployed to Vercel instead of/alongside Render.
+- **Production host** (`sitevision.sitesurelabs.com`): one EC2 instance running Docker containers `sv-caddy` (TLS and reverse proxy), `sv-frontend` (static app), `sv-backend` (FastAPI) and `sv-stitch-worker`. Images are built by GitHub Actions, pushed to ECR with `sha-<7 chars>` tags, and deployed by the "Deploy to production" workflow through SSM. `VITE_*` values are inlined at build time.
+- **Backend image**: `backend/Dockerfile` installs from `backend/requirements.txt` (`pyproject.toml`/`uv.lock` are not what the image uses; keep them in sync, see REL-3 in `SECURITY_AUDIT.md`).
+- **`frontend/vercel.json`** — a minimal static-hosting config (SPA rewrite only). Production serves the frontend from the `sv-frontend` container, so this file appears unused.
 - **`frontend/capacitor.config.ts`** — `appId: com.sitevision.fieldapp`, `appName: SiteVision`, `webDir: dist`; explicitly documented as "Phase 0... zero behavior change... no native plugins registered [in config]" (plugins are wired ad hoc in code instead).
 - **`frontend/android/`** — a standard generated Capacitor+Gradle Android project (confirmed top-level contents: `app`, `build.gradle`, `gradlew`, etc.).
-- **No Dockerfile / docker-compose** was found anywhere in the repository (not checked exhaustively by a dedicated glob in this pass, but none surfaced in any of the five sub-agent investigations or root-level listing — Confirmed absent as far as this investigation reached).
+- **Containers**: `backend/Dockerfile`, `frontend/Dockerfile` and the root `docker-compose.yml` build and run the services; GitHub Actions (`.github/workflows`) builds, pushes and deploys the images.
 
 ---
 
@@ -678,7 +675,7 @@ Also present as Pydantic `Settings` fields but not listed in `.env.example`: `MA
 
 ### Frontend env (Confirmed)
 
-Only `VITE_API_BASE_URL` is set in `frontend/.env` and `frontend/.env.local` — no `frontend/.env.example` exists. `render.yaml` additionally references `VITE_CLOUDINARY_CLOUD_NAME` and `VITE_CLOUDINARY_UPLOAD_PRESET` as Render build-time vars, but these are **not present in any local env file**, suggesting either dead config or a feature (direct-from-browser Cloudinary upload) that isn't exercised in local dev.
+Only `VITE_API_BASE_URL` is set in `frontend/.env` and `frontend/.env.local` — no `frontend/.env.example` exists. `VITE_CLOUDINARY_CLOUD_NAME` and `VITE_CLOUDINARY_UPLOAD_PRESET` were once set as build-time variables but are **not present in any local env file**, suggesting either dead config or a feature (direct-from-browser Cloudinary upload) that isn't exercised in local dev.
 
 ---
 
@@ -823,12 +820,12 @@ Ranked by likely impact — flagged for a follow-up audit, **nothing here has be
 2. **Anthropic/Hybrid construction-progress providers are non-functional if selected.** `CONSTRUCTION_PROGRESS_PROVIDER=anthropic` will hard-crash every analysis (`RuntimeError`), and `hybrid` silently behaves identically to plain `vllm` despite implying an escalation feature that doesn't exist. If anyone flips this env var expecting better accuracy, they get either a total outage or no improvement with a misleading model-name label.
 3. **Zero automated test coverage on the entire async-job orchestration layer and most administrative mutation logic** (§20) — `capture_stitch_service.py`, both AI analyze-job services, `user_service.py`'s last-admin/self-demotion guards, `pin_orphan_service.py`'s room/pin resurrection logic. These are exactly the modules with the most hand-rolled, comment-documented "this was a real production bug" fixes — high complexity, zero regression safety net.
 4. **`require_permission()` in `core/permissions.py` appears to have no call site** in the endpoint files read across this investigation, while its docstring claims it's "the SERVER-SIDE source of truth" mirroring a frontend matrix — if it truly isn't wired into `workflow.py`/`construction_progress.py`/`progress_analysis.py`, those routers may be relying only on the coarser `require_admin`/`require_manager_or_admin` guards, which is a materially weaker enforcement than the module-level action matrix implies. `drishti.py`'s own docstring explicitly flags that `workflow.py`/`construction_progress.py` skip its project-access check — this is an acknowledged, not hypothetical, gap.
-5. **`render.yaml` references `pip install -r requirements.txt`, but the repo has no `requirements.txt`** (only `pyproject.toml`/`uv.lock`) — if this is the file actually used for the live Render deploy, the backend service build would fail; if the real deploy config differs from what's committed, the committed `render.yaml` is stale and should not be trusted as ground truth.
+5. **`backend/Dockerfile` installs from `requirements.txt`, while `pyproject.toml`/`uv.lock` is missing packages the app imports** — keep them in sync so a future `uv sync` does not silently break stitching or the progress-analysis provider (REL-3 in `SECURITY_AUDIT.md`).
 6. **Non-immutable "immutable" progress snapshots.** `get_latest_snapshot()` self-heals and re-persists coverage/percentage fields on read, and human review corrections are re-applied on top of fresh AI analyses — the system explicitly mutates what its own naming/comments call an immutable snapshot. This is a deliberate design choice, but it means any downstream consumer (e.g. Drishti, which trusts snapshot numbers as ground truth) can see a value change between two reads with no analysis having re-run — worth confirming this can't produce user-visible inconsistency mid-session.
 7. **Frontend has zero executable tests.** Two `.test.ts` files exist with no test runner configured — this is effectively equivalent to no test coverage at all for the frontend, on an application with substantial hand-rolled offline-sync logic (`fileUploadQueue.ts`, `writeQueue.ts`) that is exactly the kind of code most likely to regress silently.
 8. **Schema key-casing drift (snake_case vs camelCase)** across services, requiring defensive dual-key queries. Each individual instance is handled, but this pattern is a standing invitation for a *new* piece of code to query the wrong key spelling and silently return empty results — as already happened at least once per the `db/indexes.py:196-203` comment about the audit-log index.
 9. **Duplicate/legacy dependencies** (`photo-sphere-viewer` v4 alongside `@photo-sphere-viewer/core` v5, dead `celery`, dead Gemini/OpenAI vision provider classes) increase audit surface and onboarding confusion without adding functionality — low urgency but easy cleanup.
-10. **`MEDIA_STORAGE=local` as the operative default** means captured panoramas live on the API server's local disk by default — this is fine for a single-instance Render deployment but is a scaling/durability risk (no redundancy, tied to one instance's disk) if the service is ever scaled horizontally or redeployed to ephemeral storage without persistent-volume configuration confirmed.
+10. **`MEDIA_STORAGE=local` as the operative default** means captured panoramas live on the API server's local disk by default — this is fine for a single-instance deployment but is a scaling/durability risk (no redundancy, tied to one instance's disk) if the service is ever scaled horizontally or redeployed to ephemeral storage without persistent-volume configuration confirmed.
 
 ---
 
@@ -841,11 +838,10 @@ The following could not be confirmed from the available code within this investi
 - **Orphan-recovery for the two AI analyze-job types** — `main.py`'s lifespan explicitly calls `CaptureStitchService.recover_orphaned_jobs()` at startup, but no equivalent call for `construction_progress_analyze_job_service.py` or `ai_progress_service.py`'s job type was found in `main.py`. Unable to determine from the available code whether an orphaned AI-analysis job (server restarted mid-run) is ever automatically recovered, or whether it silently hangs at `processing` until the stale-sweep (heartbeat timeout) catches it on the next request for that floor.
 - **`core/permissions.py`'s `require_permission()` actual call sites** — not found in any endpoint file read across all five research passes (`auth.py`, `organizations.py`, `users.py`, `user_projects.py`, `drishti.py`, `workflow.py`'s route decorators were grepped for names but not all bodies individually verified against every dependency in their signature). Unable to conclusively state this function is unused versus used somewhere not fully inspected.
 - **Exact literal set of `captures.status`/`processingStatus` values** — inferred from index field names and frontend DTOs, not read directly from a backend enum/schema definition.
-- **Whether `frontend/vercel.json` reflects an actually-used deployment target**, or is a leftover from an earlier hosting decision now superseded by `render.yaml`. Unable to determine deployment history from code alone.
+- **Whether `frontend/vercel.json` is used at all**: production serves the frontend from the `sv-frontend` container, so it appears to be a leftover.
 - **The exact native Android code backing `insta360Camera.ts`** (the Capacitor plugin's Kotlin/Java implementation) — out of scope for this pass (only the TypeScript bridge interface was read); the actual WiFi/OSC protocol handling on the native side was not inspected.
-- **Whether `render.yaml`'s `pip install -r requirements.txt` build step is stale** or whether an actual `requirements.txt` is generated at deploy time from `pyproject.toml`/`uv.lock` by some tooling not visible in this repo snapshot.
 - **The relationship between `style.md`'s referenced "Defectra" frontend structure and the current SiteVision React app** — whether this is a truly stale artifact, a shared design-system doc from a sibling product, or documentation debt. (Note: a peer session in this same environment is named "defectra-d3", suggesting "Defectra" may be a related/sibling product in active parallel development rather than purely historical — but this is outside this repository and outside what code alone can confirm.)
-- **Production runtime confirmation of `VISION_PROVIDER`/`CONSTRUCTION_PROGRESS_PROVIDER`** — `.env.example` and `config.py` defaults were read, but the actual values configured in the live Render/production environment (which would only exist in the platform's dashboard, not in this repo) could not be confirmed.
+- **Production runtime confirmation of `VISION_PROVIDER`/`CONSTRUCTION_PROGRESS_PROVIDER`** — `.env.example` and `config.py` defaults were read, but the actual values configured in the live production environment (which would only exist in the platform's dashboard, not in this repo) could not be confirmed.
 
 ---
 

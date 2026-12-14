@@ -183,8 +183,8 @@ class Settings(MediaSdkSettings):  # stitching/MediaSDK fields live in MediaSdkS
 
     # ── Cookies ───────────────────────────────────────────────────────────────
     # SameSite policy for the refresh-token cookie. When the frontend and backend
-    # are served from different sites (e.g. *.onrender.com frontend + separate
-    # backend host), the browser only sends the cookie on cross-site requests if
+    # are served from different sites (e.g. the app and the API on
+    # different hosts), the browser only sends the cookie on cross-site requests if
     # this is "none" — and "none" additionally requires Secure=True (HTTPS).
     # Leave blank to auto-select: "none" in production, "lax" in development.
     COOKIE_SAMESITE: str = ""
