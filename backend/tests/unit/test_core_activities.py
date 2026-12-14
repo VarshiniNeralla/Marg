@@ -1,4 +1,4 @@
-"""The 14 flat + 4 common core activities: catalog shape, component merge, room scoping, floor chains."""
+"""The 9 flat + 1 common core activities: catalog shape, component merge, room scoping, floor chains."""
 from app.services.construction_progress_providers.activities import (
     ALL_ACTIVITIES,
     CORE_ACTIVITIES,
@@ -15,10 +15,9 @@ from app.services.construction_progress_providers.vllm_provider import (
 )
 
 EXPECTED_FLAT = [
-    "Screed Works", "Service Lines", "Gypsum / Punning Works", "Waterproofing Works",
+    "Screed Works", "Gypsum Punning Works", "Waterproofing Works",
     "Toilet Flooring Works", "Toilet Dado Works", "Vitrified Flooring Works",
-    "Internal Door Frames", "Door Shutters", "Windows", "Railing",
-    "Electrical Wiring", "Putty", "Paint",
+    "Internal Door Frames", "Door Shutters", "Windows",
 ]
 
 
@@ -26,15 +25,13 @@ def _by_name(name):
     return next(a for a in CORE_FLAT_ACTIVITIES if a.name == name)
 
 
-def test_core_flat_catalog_is_exactly_the_fourteen_in_site_order():
+def test_core_flat_catalog_is_exactly_the_nine_in_site_order():
     assert [a.name for a in CORE_FLAT_ACTIVITIES] == EXPECTED_FLAT
-    assert [a.sequence_index for a in CORE_FLAT_ACTIVITIES] == list(range(14))
+    assert [a.sequence_index for a in CORE_FLAT_ACTIVITIES] == list(range(9))
 
 
 def test_core_common_catalog():
-    assert [a.name for a in CORE_COMMON_ACTIVITIES] == [
-        "Service Lines", "Gypsum / Punning Works", "Putty", "Paint",
-    ]
+    assert [a.name for a in CORE_COMMON_ACTIVITIES] == ["Gypsum Punning Works"]
 
 
 def test_every_core_activity_is_observable_and_ids_are_unique():
@@ -47,7 +44,7 @@ def test_reused_ids_keep_history_and_merged_ones_are_new():
     reused = [a for a in CORE_ACTIVITIES if not a.components]
     assert all(a.activity_id in FROZEN_ALL_IDS for a in reused)
     merged = {a.activity_id: a.components for a in CORE_ACTIVITIES if a.components}
-    assert set(merged) == {"flat.core_service_lines", "flat.core_punning", "flat.core_door_shutters_temporary"}
+    assert set(merged) == {"flat.core_punning", "flat.core_door_shutters_temporary"}
     for comps in merged.values():
         assert all(c in FROZEN_ALL_IDS for c in comps)
 
@@ -103,7 +100,7 @@ def test_merge_averages_visible_components_and_drops_everything_else():
     assert m["flat.core_punning"]["pct"] == 75.0
     assert m["flat.core_punning"]["conf"] == 60.0            # weakest component
     assert m["flat.core_punning"]["capture_id"] == "c1"      # strongest evidence
-    assert set(m) == {"flat.core_punning", "flat.putty_39"}   # components + non-core removed
+    assert set(m) == {"flat.core_punning"}   # components + non-core (Putty / Paint are no longer recorded) removed
 
 
 def test_merge_treats_an_unseen_component_as_unknown_not_zero():
@@ -144,6 +141,6 @@ def test_screed_alone_never_invents_tiles():
 def test_dicts_list_core_first_then_legacy_flagged():
     rows = activities_as_dicts()
     core_rows = [r for r in rows if r["core"]]
-    assert len(core_rows) == len(CORE_ACTIVITIES) == 18
+    assert len(core_rows) == len(CORE_ACTIVITIES) == 10
     assert rows[: len(core_rows)] == core_rows
     assert all(not r["core"] for r in rows[len(core_rows):])

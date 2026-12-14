@@ -52,7 +52,7 @@ def test_ids_come_from_frozen_tuples_not_enumerate_slug():
 
 def test_activities_as_dicts_keeps_core_keys():
     rows = activities_as_dicts()
-    assert len(rows) == 59  # 56 catalogue ids + 3 merged core activities
+    assert len(rows) == 58  # 56 catalogue ids + 2 merged core activities (Service Lines is no longer recorded)
     for row in rows:
         assert "activityId" in row
         assert "name" in row

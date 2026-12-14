@@ -28,6 +28,10 @@ NOW = datetime(2026, 11, 10, 10, 0, tzinfo=timezone.utc)
 BOXING = "flat.false_ceiling_boxing_24"
 PUTTY = "flat.putty_39"
 PAINT = "flat.paint_40"
+# Putty / Paint are no longer recorded; the parser tests above still use them for their proof words.
+# The scoping tests below use activities that are still on the checklist.
+VIT = "flat.vitrified_flooring_16"
+WIN = "flat.windows_43"
 
 
 def parse(aid, **fields):
@@ -131,19 +135,15 @@ def test_prompt_asks_for_present_and_version_is_bumped():
 
 # -- core lists / frozen ids -----------------------------------------------------------------------------------
 
-def test_core_lists_are_fourteen_flat_and_four_common():
-    assert len(CORE_FLAT_ACTIVITIES) == 14 and len(CORE_COMMON_ACTIVITIES) == 4 and len(CORE_ACTIVITIES) == 18
+def test_core_lists_are_nine_flat_and_one_common():
+    assert len(CORE_FLAT_ACTIVITIES) == 9 and len(CORE_COMMON_ACTIVITIES) == 1 and len(CORE_ACTIVITIES) == 10
     assert FROZEN_CORE_FLAT_IDS == (
-        "flat.floor_screed_1", "flat.core_service_lines", "flat.core_punning",
+        "flat.floor_screed_1", "flat.core_punning",
         "flat.waterproofing_8", "flat.toilet_utility_balcony_flooring_14", "flat.toilet_utility_dado_15",
         "flat.vitrified_flooring_16", "flat.internal_door_frames_18", "flat.core_door_shutters_temporary",
-        "flat.windows_43", "flat.railing_42", "flat.electrical_wiring_23",
-        "flat.putty_39", "flat.paint_40",
+        "flat.windows_43",
     )
-    assert FROZEN_CORE_COMMON_IDS == (
-        "common.mep_works_fire_fighting_electrical_0", "common.wall_punning_works_1",
-        "common.putty_10", "common.paint_11",
-    )
+    assert FROZEN_CORE_COMMON_IDS == ("common.wall_punning_works_1",)
 
 
 def test_old_coat_ids_left_core_but_stay_in_the_catalogue():
@@ -153,20 +153,10 @@ def test_old_coat_ids_left_core_but_stay_in_the_catalogue():
     assert old <= FROZEN_ALL_IDS
 
 
-def test_railing_is_scoped_to_open_edge_rooms_only():
-    railing = next(a for a in CORE_ACTIVITIES if a.activity_id == "flat.railing_42")
-    from app.services.construction_progress_providers.vllm_provider import _activity_applies_to_room
-    assert _activity_applies_to_room(railing, "Balcony")
-    assert _activity_applies_to_room(railing, "Utility")
-    assert _activity_applies_to_room(railing, "Sit-out")
-    assert not _activity_applies_to_room(railing, "Master Bedroom")
-    assert not _activity_applies_to_room(railing, "Toilet-1")
-
-
 def test_scope_filtered_core():
     assert [a.activity_id for a in scope_filtered_core(None)] == [a.activity_id for a in CORE_ACTIVITIES]
-    picked = scope_filtered_core(["flat.paint_40", "flat.floor_screed_1", "legacy.nope", "flat.putty_1st_coat_25"])
-    assert [a.activity_id for a in picked] == ["flat.floor_screed_1", "flat.paint_40"]   # core order, junk ignored
+    picked = scope_filtered_core([VIT, "flat.floor_screed_1", "legacy.nope", "flat.putty_1st_coat_25"])
+    assert [a.activity_id for a in picked] == ["flat.floor_screed_1", VIT]   # core order, junk ignored
     assert scope_filtered_core([]) == []
 
 
@@ -195,22 +185,22 @@ def _room_ids(result):
 
 
 def test_unselected_activity_returned_by_the_model_is_dropped():
-    selected = scope_filtered_core(["flat.floor_screed_1", PUTTY])
-    r = _run({"flat.floor_screed_1": _item(100.0), PUTTY: _item(40.0), "flat.railing_42": _item(100.0),
-              "flat.gypsum_41": _item(80.0), PAINT: _item(90.0)}, selected, room="Balcony")
-    assert {a.activity.activity_id for a in r.activities} == {"flat.floor_screed_1", PUTTY}
-    assert _room_ids(r) <= {"flat.floor_screed_1", PUTTY}
-    assert "flat.railing_42" not in _room_ids(r) and PAINT not in _room_ids(r)
+    selected = scope_filtered_core(["flat.floor_screed_1", WIN])
+    r = _run({"flat.floor_screed_1": _item(100.0), WIN: _item(40.0), "flat.railing_42": _item(100.0),
+              "flat.gypsum_41": _item(80.0), VIT: _item(90.0), PAINT: _item(90.0)}, selected)
+    assert {a.activity.activity_id for a in r.activities} == {"flat.floor_screed_1", WIN}
+    assert _room_ids(r) <= {"flat.floor_screed_1", WIN}
+    assert "flat.railing_42" not in _room_ids(r) and VIT not in _room_ids(r) and PAINT not in _room_ids(r)
 
 
 def test_inference_cannot_resurrect_an_unselected_activity():
-    # Paint selected only: putty and wall punning would be inferred from it, but neither was selected.
-    r = _run({PAINT: _item(90.0)}, scope_filtered_core([PAINT]))
-    assert {a.activity.activity_id for a in r.activities} == {PAINT}
-    assert _room_ids(r) == {PAINT}
+    # Vitrified flooring selected only: the screed beneath it would be inferred, but it was not selected.
+    r = _run({VIT: _item(90.0)}, scope_filtered_core([VIT]))
+    assert {a.activity.activity_id for a in r.activities} == {VIT}
+    assert _room_ids(r) == {VIT}
 
 
 def test_default_scope_none_scores_everything():
-    r = _run({PAINT: _item(90.0)}, scope_filtered_core(None))
+    r = _run({VIT: _item(90.0)}, scope_filtered_core(None))
     assert {a.activity.activity_id for a in r.activities} == CORE_IDS
-    assert PUTTY in _room_ids(r)      # inferred from paint, and selected
+    assert "flat.floor_screed_1" in _room_ids(r)      # inferred from the vitrified floor, and selected

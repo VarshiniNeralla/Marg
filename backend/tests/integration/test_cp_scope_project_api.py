@@ -18,7 +18,7 @@ from tests.conftest import (
 BASE = "/api/v1/construction-progress"
 MANAGER_ID = str(ObjectId())
 SCREED = "flat.floor_screed_1"
-PAINT = "flat.paint_40"
+PAINT = "flat.vitrified_flooring_16"  # stand-in: Paint is no longer recorded, any selectable core id will do
 
 
 @pytest_asyncio.fixture

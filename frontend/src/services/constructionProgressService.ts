@@ -14,7 +14,7 @@ export interface ActivityDefinition {
 // A construction manager wants "is this done or not", not five shades of
 // maybe — "completed" requires near-total, visible confirmation, everything
 // short of that (but genuinely observed) is "in_progress".
-// not_assessed = no relevant area photographed yet (inactive; not incomplete).
+// not_assessed = the relevant room has not been captured yet (shown as "Awaiting Capture"; not counted, not incomplete).
 // no_evidence = applicable area photographed but no work evidence found.
 // not_observable = cannot be scored from photos (concealed / document-only).
 export type ActivityStatus =
@@ -621,7 +621,7 @@ export const constructionProgressService = {
 
 export const ACTIVITY_STATUS_LABELS: Record<ActivityStatus, string> = {
   no_evidence: 'No Photos Yet',
-  not_assessed: 'Not Assessed',
+  not_assessed: 'Awaiting Capture',
   not_observable: 'Not Observable',
   in_progress: 'Work in Progress',
   completed: 'Completed',

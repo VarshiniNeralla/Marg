@@ -33,7 +33,7 @@ describe('activity names', () => {
   it('has the new core ids with the right names', () => {
     expect(activityDisplayName('flat.putty_39')).toBe('Putty');
     expect(activityDisplayName('flat.paint_40')).toBe('Paint');
-    expect(activityDisplayName('flat.gypsum_41')).toBe('Gypsum / Punning Works');
+    expect(activityDisplayName('flat.gypsum_41')).toBe('Gypsum Punning Works');
     expect(activityDisplayName('flat.railing_42')).toBe('Railing');
     expect(activityDisplayName('flat.windows_43')).toBe('Windows');
     expect(activityDisplayName('common.putty_10')).toBe('Putty');

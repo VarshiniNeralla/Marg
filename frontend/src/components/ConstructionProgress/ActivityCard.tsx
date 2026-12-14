@@ -109,7 +109,7 @@ export default function ActivityCard({ activity }: { activity: ActivityAssessmen
           </Typography>
         ) : notAssessed ? (
           <Typography sx={{ fontSize: '0.75rem', color: P.muted, mb: 0 }}>
-            No relevant area photographed yet — this activity stays inactive until a matching room is captured.
+            Waiting for a photo of the relevant room. It isn't counted in this floor's progress until one is captured.
           </Typography>
         ) : noEvidence ? (
           <Typography sx={{ fontSize: '0.75rem', color: P.muted, mb: 0 }}>
