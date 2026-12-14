@@ -2,7 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { blobToBase64 } from '@/utils/htmlToPdf';
-import { formatDate } from '@/utils/dateFormat';
+import { formatDate, formatDateTime } from '@/utils/dateFormat';
 import { ACTIVITY_STATUS_LABELS, type FloorProgressSnapshot } from '@/services/constructionProgressService';
 
 export async function exportConstructionProgressExcel(
@@ -31,6 +31,7 @@ export async function exportConstructionProgressExcel(
     ['Activities In Progress', snapshot.summaryCards.activitiesInProgress],
     ['Activities Not Started', snapshot.summaryCards.activitiesNotStarted],
     ['Last Inspection', formatDate(snapshot.summaryCards.lastInspection)],
+    ['Analysed', formatDateTime(snapshot.snapshotDate)],
     ['AI Summary', snapshot.executiveSummary],
   ];
   summary.addRow(['Field', 'Value']).font = { bold: true };

@@ -148,6 +148,8 @@ VITRIFIED_ID = "flat.vitrified_flooring_16"
 TOILET_TILING_IDS = (TOILET_FLOORING_ID, TOILET_DADO_ID)
 FLOOR_TILING_IDS = (TOILET_FLOORING_ID, VITRIFIED_ID)
 _TILE_SIGNAL_IDS = (SCREED_ID, WATERPROOFING_ID, TOILET_FLOORING_ID, VITRIFIED_ID)
+# Wall punning / gypsum finished means the floor below it was screeded first (project rule).
+PUNNING_IDS = ("flat.wall_punning_4", "flat.gypsum_41", "flat.core_punning")
 
 _TILE_WORDS = ("tile", "tiling", "tiled", "grout", "protective sheet", "blue sheet")
 # Tiles that are only stored, boxed or about to be used are not tiling work; adhesive alone is not a tile.
@@ -276,6 +278,31 @@ def apply_screed_tiling_rule(unit: dict[str, dict[str, Any]]) -> bool:
     return True
 
 
+def apply_screed_punning_rule(unit: dict[str, dict[str, Any]]) -> bool:
+    """Gypsum / wall punning that is finished means the screed under it is completed. In place."""
+    if _already_complete(unit.get(SCREED_ID)):
+        return False
+    for pid in PUNNING_IDS:
+        entry = unit.get(pid)
+        if entry is not None and _driver_ok(entry, allow_inferred=False) and float(entry.get("pct") or 0.0) >= 100.0:
+            why = f"Inferred from {_label(pid)}: the walls are finished, so the screed beneath is completed (project rule)."
+            _credit_full(unit, SCREED_ID, entry, why, driver_id=pid)
+            return True
+    return False
+
+
+def screed_inferred_from_tiling(entries: Any) -> bool:
+    """True when any room's screed was credited because tiles are laid / being laid or a blue protective sheet is seen.
+
+    The floor-level Screed Works card then reads 100%: tiling anywhere on the floor shows the screed is done.
+    """
+    tile_drivers = set(_TILE_SIGNAL_IDS) | set(FLOOR_TILING_IDS)
+    for entry in entries or []:
+        if entry and entry.get("detection") == DETECTION_INFERRED and entry.get("inferred_from") in tile_drivers:
+            return True
+    return False
+
+
 def apply_wet_area_tiling_rule(unit: dict[str, dict[str, Any]]) -> bool:
     """Credit the waterproofing of ONE wet room as completed when tiles are laid there. In place.
 
@@ -309,6 +336,7 @@ def apply_wet_area_tiling_rule(unit: dict[str, dict[str, Any]]) -> bool:
 def apply_tile_rules(unit: dict[str, dict[str, Any]], *, wet_area: bool) -> None:
     """All of the project's tile / blue-sheet rules for one room, in the order that lets each feed the next."""
     apply_blue_sheet_rule(unit)
-    apply_screed_tiling_rule(unit)
+    if not apply_screed_tiling_rule(unit):
+        apply_screed_punning_rule(unit)
     if wet_area:
         apply_wet_area_tiling_rule(unit)

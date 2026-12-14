@@ -243,7 +243,10 @@ export interface FloorSummary {
   floorName: string;
   overallProgressPct: number | null;
   overallStatus: ActivityStatus | null;
+  /** Date of the newest photo that was scored. Not the time the analysis ran. */
   lastInspection: string | null;
+  /** When the analysis ran (the report's snapshot time). */
+  analysedAt?: string | null;
   analyzed: boolean;
 }
 

@@ -22,8 +22,7 @@ import ExecutiveSummaryPanel from '@/components/ConstructionProgress/ExecutiveSu
 import ActivitySection from '@/components/ConstructionProgress/ActivitySection';
 import FloorPlanHeatmapOverlay from '@/components/ConstructionProgress/FloorPlanHeatmapOverlay';
 import ConfirmDialog from '@shared/components/ConfirmDialog/ConfirmDialog';
-import AnalysisSourcePicker from '@/features/analysisSource/AnalysisSourcePicker';
-import { ANALYSIS_SOURCE_LABEL, DEFAULT_ANALYSIS_SOURCE, normalizeAnalysisSource, type AnalysisSource } from '@/utils/analysisSource';
+import { DEFAULT_ANALYSIS_SOURCE, type AnalysisSource } from '@/utils/analysisSource';
 import { exportConstructionProgressPdf } from '@/utils/constructionProgressPdf';
 import { exportConstructionProgressExcel } from '@/utils/constructionProgressExcel';
 
@@ -41,7 +40,8 @@ export default function ConstructionProgressDashboardPage() {
   const [notAnalyzed, setNotAnalyzed] = useState(false);
   const [chooseOpen, setChooseOpen] = useState(false);
   // Which photos the next analysis uses. Nothing chosen = the Capture Gallery images.
-  const [analysisSource, setAnalysisSource] = useState<AnalysisSource>(DEFAULT_ANALYSIS_SOURCE);
+  // Re-analysis from this page always uses the default source (Capture Gallery images).
+  const [analysisSource] = useState<AnalysisSource>(DEFAULT_ANALYSIS_SOURCE);
   const canEditScope = useAuthStore(s => isManagerOrAdmin(s.user));
   // Only managers and admins may read the activity list, so only they ask for it (it feeds the summary line).
   const { data: floorScope } = useFloorScope(canEditScope ? floorId : undefined);
@@ -404,15 +404,6 @@ export default function ConstructionProgressDashboardPage() {
         }}
       >
         <ArrowBackRounded sx={{ fontSize: 16 }} /> All floors
-      </Box>
-
-      <Box sx={{ mb: 3, display: 'flex', gap: 2, alignItems: 'flex-end', justifyContent: 'space-between', flexWrap: 'wrap' }}>
-        <AnalysisSourcePicker value={analysisSource} onChange={setAnalysisSource} disabled={analyzing || backgroundRunning} />
-        {snapshot && (
-          <Typography data-testid="snapshot-source" sx={{ fontSize: '0.75rem', color: P.muted }}>
-            This report was made from: {ANALYSIS_SOURCE_LABEL[normalizeAnalysisSource(snapshot.imageSource)]}
-          </Typography>
-        )}
       </Box>
 
       {notAnalyzed || !snapshot ? (

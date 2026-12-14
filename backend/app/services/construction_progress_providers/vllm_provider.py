@@ -79,7 +79,9 @@ from app.services.construction_progress_providers.progress_aggregation import (
 from app.services.construction_progress_providers.sequence_inference import (
     WATERPROOFING_ID,
     apply_sequence_inference,
+    SCREED_ID,
     apply_tile_rules,
+    screed_inferred_from_tiling,
 )
 
 # A capture the model itself was unsure about (weak/indirect/partial view)
@@ -1117,6 +1119,15 @@ class VllmConstructionProgressProvider(ConstructionProgressProvider):
                 applicable_units=applicable,
                 units_pct=units_pct,
             )
+            # Project rule: tiles laid / being laid, or a blue protective sheet, anywhere on the floor show the screed is
+            # done, so the floor-level Screed Works card reads 100% instead of being pulled down by rooms where the
+            # screed is hidden or not photographed.
+            if activity.activity_id == SCREED_ID and screed_inferred_from_tiling(
+                (per_activity_room_entry.get(SCREED_ID) or {}).values()
+            ):
+                avg_pct, fully_complete = 100.0, True
+                if not photographed:
+                    photographed = [u for u in applicable if u in units_pct]
             if not photographed:
                 empty_status = (
                     "not_observable" if activity.observability != "observable" else "not_assessed"

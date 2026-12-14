@@ -136,10 +136,16 @@ VISUAL_CRITERIA: dict[str, str] = {
         "and external sill edges."
     ),
     "flat.internal_door_frames_18": (
-        "DRAFT (v4.3). Count frames fixed in actual door openings only — not shutters, "
-        "cabinets, lift doors, enclosures, leaning frames, or look-alikes. Capture-level: "
-        "one clear installed frame can be 100% for that opening. Room/flat: % = installed "
-        "frames / applicable openings; one frame + bare openings -> proportional. Look for vertical jambs and a horizontal head fixed in the wall opening, aligned and anchored, with grouting or filling around the edges."
+        "PROJECT GUIDE (v5). Rigid wooden, WPC or pressed-steel frames anchored flush into floor-to-lintel doorway openings. "
+        "Look for a THREE-SIDED inverted-U: two continuous vertical jambs down to the floor/screed meeting a horizontal head rail "
+        "(a window sits above a waist-high sill); dark timber, reddish primer or grey/black steel against white or grey walls; a recessed "
+        "rebate lip on the jambs; grey mortar band, PU foam or packed plaster sealing the 10-25 mm perimeter gap; screw heads, plugs, "
+        "holdfast lugs or diagonal bracing props. Started: frame standing with wedges, shims or props, or packing on one side only. "
+        "Partial: at least one doorway framed while adjacent doorways are raw brick, bare blockwork or plastered reveals. Complete: every "
+        "visible internal doorway has a plumb three-sided frame, gaps grouted or sealed, props removed. Do NOT count raw plastered reveals, "
+        "frames lying or leaning, windows with a sill, shaft openings, shutters, cabinets, lift doors or enclosures. Count the floor-to-lintel "
+        "doorways first, then how many hold a lined frame. Capture-level: one clear installed frame can be 100% for that opening; "
+        "room/flat: % = installed frames / applicable openings; one frame plus bare openings is proportional."
     ),
     "flat.kitchen_bracket_fixing_granite_fixing_dado_19": (
         "DRAFT. In progress: kitchen brackets bare, granite slabs leaning, dado incomplete. "
@@ -152,13 +158,22 @@ VISUAL_CRITERIA: dict[str, str] = {
         "(0 for that component). 1 of 3 ≈ 33%; 2 of 3 ≈ 67%. One window ≠ 70–100% of activity."
     ),
     "flat.main_door_shutter_fixing_temporary_21": (
-        "DRAFT. In progress: main frame present but no leaf, or temporary leaf propped. "
-        "Complete: main door shutter hung or fixed (temporary plywood or wooden leaf with temporary hinges or fixing acceptable). Look at the main "
-        "entrance leaf in the frame."
+        "PROJECT GUIDE (v5). Main entrance: a flat vertical slab (raw plywood, flush wood, blockboard or laminated panel) hinged or fixed "
+        "inside the frame, covering the full opening, temporary plywood acceptable. Cues: the doorway is blocked by a solid panel, raw "
+        "plywood grain or stencil stamps, a thin 2-5 mm dark reveal line, butt hinges, battens or cleats, handles, bolts or locks. Started: "
+        "leaf held or wedged with hinges partly screwed, or battens being fixed. Partial: crooked leaf without latch or hinge completion. "
+        "Complete: leaf plumb, full opening covered, fasteners secure. Do NOT count empty frames you can see through, boards leaning or "
+        "stacked (even beside the door), or a loose board propped without hinges or screws. A shutter counts only when a panel sits in the "
+        "plane of a fixed frame with aligned edges."
     ),
     "flat.internal_door_shutter_fixing_with_hardware_22": (
-        "DRAFT (v4.3). PRESENT ≠ FIXED. Leaning/propped/on-floor slab = 0%. Need shutter "
-        "hung in opening + basic hardware evidence. Frame alone = 0% shutter."
+        "PROJECT GUIDE (v5). Internal doors: flat vertical slabs (temporary plywood or permanent flush doors) hung or fixed inside the "
+        "internal frames. Cues: opening blocked by a solid panel, raw plywood grain or ply edge, plastic-wrapped slabs fitted inside the "
+        "jambs, thin 2-5 mm reveal line, butt hinges, battens or cleats, handles, tower bolts, aldrops, mortise locks. Started: leaf "
+        "wedged in a frame with hinges partly screwed. Partial: some frames have a shutter while others are open pass-throughs, or a "
+        "shutter hangs crooked without latch or hinge. Complete: every visible internal frame holds a fitted shutter with secure fasteners "
+        "and even gaps. Do NOT count empty frames, leaning or stacked leaves, or a loose propped board. Seeing straight through an open "
+        "frame means 0% for that opening; a frame alone is not shutter progress."
     ),
     "flat.electrical_wiring_23": (
         "DRAFT (v4.3). Boxes/conduits/loose wires/pulled conductors awaiting termination = "

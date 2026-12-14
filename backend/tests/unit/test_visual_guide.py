@@ -101,15 +101,19 @@ _MUST_SAY = {
         "Anti-skid toilet tiles",
     ),
     FRAMES: (
-        "A frame lying loose inside an opening is not necessarily fixed; look for mechanical anchoring and edge grouting",
-        "Door shutters without frames",
-        "Window frames, lift doors or cabinet frames",
+        "Three-sided inverted-U perimeter: Two continuous vertical jambs extending down to the finished floor/screed and meeting a horizontal head rail at the top",
+        "Raw plastered reveals: Sharp white or grey plaster corners around a doorway opening with no separate wooden or metal frame profile attached",
+        "Uninstalled frames: Timber or steel frame sections lying flat on the floor or leaning diagonally against a wall",
+        "Windows & shafts: Openings with a bottom sill (windows) or service duct/shaft openings at mid-wall height",
+        "Assessment Anchor: First count total floor-to-lintel doorway openings visible in the frame",
     ),
     MAIN_SH: (
-        "A hung shutter is also evidence that its frame is fixed",
-        "the presence of a frame alone does not prove that shutter work has started",
-        "A temporary shutter is acceptable",
-        "Shutters stacked or wrapped in plastic",
+        "Plane occlusion: The doorway opening is physically blocked (partially or fully) by a solid rectangular vertical panel",
+        "Empty frames: A finished wooden/metal door frame where you can see straight through the doorway into the room or hallway behind it",
+        "Stacked or leaning boards: Plywood sheets or door leaves leaning at an angle against a wall or stacked horizontally on the floor",
+        "Loose barricade sheets: A loose plywood board or cardboard sheet merely propped against a doorway without hinges, screws, or frame alignment",
+        "seeing straight through an open frame means shutter progress is 0% for that opening",
+        "Solid or temporary plywood shutter is fitted plumb inside the main frame and covers the full opening",
     ),
     WIN: (
         "If protective sheets obscure the glazing, note that windows are fixed",
@@ -337,3 +341,36 @@ def test_pipeline_applies_the_guide_rules_per_room():
     assert acts["Balcony"][WPF].completion_pct == 100.0 and acts["Balcony"][SCREED].completion_pct == 100.0
     assert WPF not in acts["Living Room"] and WPF not in acts["Bedroom-1"]
     assert acts["Living Room"][SCREED].detection_type == "inferred"
+
+
+def _floor_card(per_capture, rooms, roster_extra=()):
+    provider = VllmConstructionProgressProvider()
+
+    async def fake(capture, activities, **_):
+        return per_capture[capture.capture_id]
+
+    provider._assess_capture = fake  # type: ignore[method-assign]
+    caps = [CaptureRef(capture_id=k, pin_id=k, room_name=n, flat_name="Flat 1", captured_at=None, image_url="x") for k, n in rooms]
+    result = asyncio.run(provider.assess_floor_progress(
+        floor_id="f", activities=CORE_ACTIVITIES, captures=caps, as_of=datetime.now(timezone.utc),
+        flat_room_rosters={"Flat 1": [n for _, n in rooms] + list(roster_extra)},
+    ))
+    return {a.activity.activity_id: a for a in result.activities}
+
+
+def test_floor_screed_reads_100_when_tiling_is_seen_anywhere_on_the_floor():
+    per_capture = {
+        "living": {VF: _item(40.0, ["floor tiles laid"]), SCREED: _item(10.0, ["screed rails"])},
+        "bedroom": {SCREED: _item(10.0, ["screed rails"])},
+    }
+    cards = _floor_card(per_capture, (("living", "Living Room"), ("bedroom", "Bedroom-1")), roster_extra=("Kitchen",))
+    assert cards[SCREED].completion_pct == 100.0 and cards[SCREED].status == "completed"
+
+
+def test_floor_screed_is_not_forced_to_100_without_tiling():
+    per_capture = {
+        "living": {SCREED: _item(40.0, ["screed rails"])},
+        "bedroom": {SCREED: _item(10.0, ["screed rails"])},
+    }
+    cards = _floor_card(per_capture, (("living", "Living Room"), ("bedroom", "Bedroom-1")))
+    assert cards[SCREED].completion_pct < 100.0
