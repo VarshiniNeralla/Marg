@@ -5,7 +5,7 @@ Two layers live here:
 
   CORE catalogue (what a new analysis scores and what the UI shows): 14 flat activities and
   4 common-area activities (CORE_FLAT_ACTIVITIES / CORE_COMMON_ACTIVITIES). Gypsum and Punning are
-  ONE merged activity ("Gypsum / Punning Works", flat.core_punning); Service Lines and Door Shutters
+  ONE merged activity ("Gypsum Punning Works", flat.core_punning); Service Lines and Door Shutters
   are also merged headline activities computed from `components`. False Ceiling is Not Applicable
   for the whole project (NOT_APPLICABLE_IDS): never scored, counted or shown as pending.
 
@@ -347,11 +347,11 @@ _ALL_BY_ID: dict[str, ActivityDef] = {a.activity_id: a for a in ALL_ACTIVITIES}
 # ── Core catalog: the activities the product actually tracks ────────────────
 # The headline activities (14 flat + 4 common, site order). An id that already exists in the frozen
 # tables is reused (so history lines up); a headline activity that merges several
-# scoring-level ones (Service Lines, Gypsum / Punning, Door Shutters) gets a new id and is computed
+# scoring-level ones (Service Lines, Gypsum Punning, Door Shutters) gets a new id and is computed
 # from its `components`.
 
 _CORE_PUNNING_CRITERIA = (
-    "Gypsum / Punning Works is ONE combined activity (never scored twice). It covers gypsum or "
+    "Gypsum Punning Works is ONE combined activity (never scored twice). It covers gypsum or "
     "cement/POP punning on WALLS (whichever is used is what counts) and punning on CEILINGS, scored "
     "as the average of the wall finish and the ceiling. Primary evidence: white, smooth, uniformly "
     "finished walls with even surfaces and no rough patches; workers applying gypsum or punning; "
@@ -370,20 +370,13 @@ _CORE_DOOR_SHUTTERS_CRITERIA = (
 )
 
 # (activity_id, display name, component ids - empty = scored directly under its own id)
-# 14 flat activities in site order. Gypsum and Punning are ONE activity (best-of wall punning and
+# 9 flat activities in site order. Gypsum and Punning are ONE activity (best-of wall punning and
 # gypsum, plus ceiling punning); false ceiling is Not Applicable and not listed. Putty and Paint are
 # single coat-agnostic activities that replaced 1st/2nd coat putty and Primer & 1st Coat Paint (those
 # ids stay only in the frozen id tables).
 _CORE_FLAT_SPEC: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("flat.floor_screed_1", "Screed Works", ()),
-    (
-        "flat.core_service_lines", "Service Lines",
-        (
-            "flat.mep_ceiling_services_plumbing_fire_gas_3",
-            "flat.plumbing_pvc_waterline_7",
-        ),
-    ),
-    ("flat.core_punning", "Gypsum / Punning Works", ("flat.ceiling_punning_2", "flat.wall_punning_4", "flat.gypsum_41")),
+    ("flat.core_punning", "Gypsum Punning Works", ("flat.ceiling_punning_2", "flat.wall_punning_4", "flat.gypsum_41")),
     ("flat.waterproofing_8", "Waterproofing Works", ()),
     ("flat.toilet_utility_balcony_flooring_14", "Toilet Flooring Works", ()),
     ("flat.toilet_utility_dado_15", "Toilet Dado Works", ()),
@@ -397,18 +390,11 @@ _CORE_FLAT_SPEC: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         ),
     ),
     ("flat.windows_43", "Windows", ()),
-    ("flat.railing_42", "Railing", ()),
-    ("flat.electrical_wiring_23", "Electrical Wiring", ()),
-    ("flat.putty_39", "Putty", ()),
-    ("flat.paint_40", "Paint", ()),
 )
 
-# Common areas only have the 4 activities that exist in a corridor / lobby.
+# Common areas only have the one activity that is recorded in a corridor / lobby.
 _CORE_COMMON_SPEC: tuple[tuple[str, str, tuple[str, ...]], ...] = (
-    ("common.mep_works_fire_fighting_electrical_0", "Service Lines", ()),
-    ("common.wall_punning_works_1", "Gypsum / Punning Works", ()),
-    ("common.putty_10", "Putty", ()),
-    ("common.paint_11", "Paint", ()),
+    ("common.wall_punning_works_1", "Gypsum Punning Works", ()),
 )
 
 # Alternatives inside a merged activity: gypsum and wall punning are two ways to finish the same wall.
@@ -464,18 +450,28 @@ CORE_IDS: frozenset[str] = frozenset(a.activity_id for a in CORE_ACTIVITIES)
 FROZEN_CORE_FLAT_IDS: tuple[str, ...] = tuple(s[0] for s in _CORE_FLAT_SPEC)
 FROZEN_CORE_COMMON_IDS: tuple[str, ...] = tuple(s[0] for s in _CORE_COMMON_SPEC)
 
-# Project rule: False Ceiling is Not Applicable for the whole project, so it is not tracked as an
-# activity anywhere. Not Applicable activities are never scored, never counted in any percentage and
+# Project rule: False Ceiling is Not Applicable for the whole project, and Railing is not recorded (no
+# percentage is wanted for it), so neither is tracked as an activity anywhere. Not Applicable activities are never scored, never counted in any percentage and
 # never shown as pending. (Their ids stay in the frozen tables so older stored snapshots can be read.)
 NOT_APPLICABLE_IDS: frozenset[str] = frozenset({
     "flat.false_ceiling_framing_6",
     "flat.false_ceiling_boxing_24",
     "flat.false_ceiling_in_toilets_sitouts_utilities_28",
     "common.false_ceiling_works_2",
+    # Removed from the checklist on request: never asked of the model, never scored or counted, never shown.
+    # Railing, Service Lines, Putty, Paint and Electrical Wiring (flat and common-area headline ids).
+    "flat.railing_42",
+    "flat.core_service_lines",
+    "flat.electrical_wiring_23",
+    "flat.putty_39",
+    "flat.paint_40",
+    "common.mep_works_fire_fighting_electrical_0",
+    "common.putty_10",
+    "common.paint_11",
 })
 
 # Ids a stored snapshot may legitimately contain although they are no longer headline activities:
-# the Not Applicable ones above, and Gypsum (now merged into Gypsum / Punning Works). A snapshot made
+# the Not Applicable ones above, and Gypsum (now merged into Gypsum Punning Works). A snapshot made
 # with only these extra ids is still a current-catalogue snapshot, not a "legacy" one.
 RETIRED_HEADLINE_IDS: frozenset[str] = NOT_APPLICABLE_IDS | frozenset({"flat.gypsum_41"})
 

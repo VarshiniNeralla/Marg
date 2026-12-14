@@ -6,7 +6,7 @@ the construction progress analysis (plain strings, no imports from app modules).
 Two uses:
   1. render_rule_block(activity_id) builds the dense per-activity text injected into
      the vision prompt. Rules exist for the scoring-level ids behind the current catalogue
-     (14 flat + 4 common core activities). The merged Gypsum / Punning Works is scored through
+     (14 flat + 4 common core activities). The merged Gypsum Punning Works is scored through
      flat.wall_punning_4, flat.ceiling_punning_2 and flat.gypsum_41; Service Lines through the
      two plumbing/MEP ids; Door Shutters through the two shutter ids.
   2. DEPENDENCIES describes which activities normally precede which, and whether a
@@ -238,13 +238,12 @@ FLAT_RULES: dict[str, ActivityRule] = {
         activity_id="flat.waterproofing_8",
         label="Waterproofing (wet areas)",
         objects_to_find=(
-            "brush or roller coating on toilet, utility, balcony or sit-out floor",
+            "STEP 1: is there tiling (laid, being laid or under a blue protective sheet) on the toilet, balcony, utility or sit-out floor or the toilet wall? if yes, waterproofing is completed (project rule)",
+            "brush or roller coating on a wet-area floor, with waterproofing around floor drains",
             "coating turned up the wall about 150 mm or more",
             "grey, black, blue, green or cementitious slurry coat",
             "pipe penetrations, floor traps and corners sealed with coating",
             "ponding water-test marks or a bunded water layer",
-            "waterproofing around floor drains",
-            "completed floor tiling in a toilet or balcony (waterproofing is assumed done beneath it)",
         ),
         started_indicators=(
             "first coat on part of the floor",
@@ -255,22 +254,22 @@ FLAT_RULES: dict[str, ActivityRule] = {
             "% = coated floor plus upturn area / wet-area floor plus upturn area",
         ),
         complete_indicators=(
+            "PROJECT RULE: tiling in a toilet, balcony, utility or sit-out means its waterproofing is completed",
             "continuous coating over floor with upturn at all walls and corners",
             "coating sealed around pipe penetrations",
             "ponding test water standing on the coated floor",
-            "PROJECT RULE: toilet or balcony tiling completed means waterproofing is completed",
         ),
         insufficient_evidence=(
             "dark dampness, dirt or wet patches on screed",
             "bare grey screed or slab",
             "dry rooms such as bedroom or living (not wet areas)",
-            "tile adhesive or stacked tiles",
+            "tiles that are only stacked, boxed or leaning (not laid)",
         ),
         unable_to_determine_when=(
-            "wet-area floor is not visible and no completed tiling shows it was done",
+            "wet-area floor is not visible and no laid tiles show it was done",
             "cannot tell coating from stain or wet screed",
         ),
-        scope_note="100% = wet-area floor and wall upturns fully coated, or the toilet / balcony tiling is completed (project rule); wet areas only.",
+        scope_note="100% = wet-area floor and wall upturns fully coated, OR tiles are laid on the toilet / balcony / utility / sit-out floor or toilet wall (project rule); wet areas only.",
         concealed_when_finished=True,
     ),
     "flat.toilet_utility_balcony_flooring_14": ActivityRule(
@@ -919,7 +918,7 @@ PROOF_INDICATORS: dict[str, tuple[str, ...]] = {
     "flat.plumbing_pvc_waterline_7": ("pipe", "stub", "elbow", "chase", "cpvc", "pvc", "tee", "floor trap"),
     "flat.ceiling_punning_2": _PLASTER_PROOF,
     "flat.wall_punning_4": _WALL_FINISH_PROOF,
-    "flat.waterproofing_8": ("waterproof", "coating", "membrane", "tile", "tiling", "dado", "drain", "slurry", "upturn", "bund", "ponding", "brush"),
+    "flat.waterproofing_8": ("waterproof", "coating", "membrane", "tile", "tiling", "dado", "drain", "slurry", "upturn", "bund", "ponding", "brush", "grout", "protective sheet"),
     "flat.toilet_utility_balcony_flooring_14": ("tile", "blue protective sheet", "protective sheet", "grout", "joint", "spacer", "adhesive", "bedding"),
     "flat.toilet_utility_dado_15": ("tile", "joint", "spacer", "adhesive", "dado", "grout"),
     "flat.vitrified_flooring_16": ("tile", "vitrified", "blue protective sheet", "protective sheet", "grout", "porcelain", "joint", "spacer", "skirting"),

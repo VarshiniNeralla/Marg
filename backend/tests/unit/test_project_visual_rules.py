@@ -1,4 +1,4 @@
-"""Project-specific visual assessment rules: one Gypsum / Punning activity, false ceiling N/A, tiling-implies
+"""Project-specific visual assessment rules: one Gypsum Punning activity, false ceiling N/A, tiling-implies
 waterproofing / screed, and the visual cues (blue protective sheet, workers, conduits, temporary shutters...)
 being present in what the vision model is told."""
 import asyncio
@@ -42,17 +42,17 @@ def _entry(pct, conf=60.0, cap="c"):
     return {"pct": pct, "conf": conf, "capture_id": cap, "evidence": "e"}
 
 
-# -- 3. Gypsum / Punning is ONE activity ------------------------------------------------------------------
+# -- 3. Gypsum Punning is ONE activity ------------------------------------------------------------------
 
 def test_gypsum_and_punning_are_one_activity_everywhere():
     flat_names = [a.name for a in CORE_FLAT_ACTIVITIES]
     common_names = [a.name for a in CORE_COMMON_ACTIVITIES]
-    assert flat_names.count("Gypsum / Punning Works") == 1 and common_names.count("Gypsum / Punning Works") == 1
+    assert flat_names.count("Gypsum Punning Works") == 1 and common_names.count("Gypsum Punning Works") == 1
     assert not any(n in ("Punning Works", "Gypsum Works") for n in flat_names + common_names)
     assert GYPSUM not in CORE_IDS  # never a separate headline row
     rows = activities_as_dicts()
     assert [r["name"] for r in rows if r["core"] and "unning" in r["name"] or r["core"] and "ypsum" in r["name"]] == [
-        "Gypsum / Punning Works", "Gypsum / Punning Works",
+        "Gypsum Punning Works", "Gypsum Punning Works",
     ]
 
 
@@ -161,17 +161,17 @@ def test_old_snapshot_with_false_ceiling_and_gypsum_rows_is_still_current_catalo
 
 def test_presentation_hides_false_ceiling_and_duplicate_gypsum_but_not_stored_data():
     stored = {
-        "activities": [_act(FCB, 0.0), _act("flat.paint_40", 10.0)],
+        "activities": [_act(FCB, 0.0), _act("flat.windows_43", 10.0)],
         "flatProgress": [{"flatName": "Flat 1", "rooms": [
             _room("Living Room", _act(MERGED, 60.0, "Punning Works"), _act(GYPSUM, 50.0), _act(FCB, 0.0)),
             _room("Bedroom", _act(GYPSUM, 40.0)),  # no merged row there: keep the stored gypsum value
         ]}],
     }
     shown = hide_retired_activities(copy.deepcopy(stored))
-    assert [a["activityId"] for a in shown["activities"]] == ["flat.paint_40"]
+    assert [a["activityId"] for a in shown["activities"]] == ["flat.windows_43"]
     living, bedroom = shown["flatProgress"][0]["rooms"]
     assert [a["activityId"] for a in living["activities"]] == [MERGED]
-    assert living["activities"][0]["activityName"] == "Gypsum / Punning Works"
+    assert living["activities"][0]["activityName"] == "Gypsum Punning Works"
     assert [a["activityId"] for a in bedroom["activities"]] == [GYPSUM]
     assert len(stored["flatProgress"][0]["rooms"][0]["activities"]) == 3  # original untouched
 
@@ -291,13 +291,13 @@ def test_pipeline_gypsum_room_toilet_dado_and_no_false_ceiling_in_the_report():
     assert by["flat.floor_screed_1"].completion_pct == 100.0  # tiles/blue sheet credit the screed beneath
     t = {a.activity_id: a for a in toilet.activities}
     assert t["flat.waterproofing_8"].completion_pct == 100.0   # project rule: bathroom tiling done => waterproofing done
-    # One Gypsum / Punning row, no false ceiling, no standalone Gypsum row anywhere in the report.
+    # One Gypsum Punning row, no false ceiling, no standalone Gypsum row anywhere in the report.
     for room in (living, toilet):
         ids = [a.activity_id for a in room.activities]
         assert len(ids) == len(set(ids))
         assert GYPSUM not in ids and not NOT_APPLICABLE_IDS & set(ids)
     assert not NOT_APPLICABLE_IDS & {a.activity.activity_id for a in result.activities}
-    assert {a.activity_name for r in (living, toilet) for a in r.activities if a.activity_id == MERGED} <= {"Gypsum / Punning Works"}
+    assert {a.activity_name for r in (living, toilet) for a in r.activities if a.activity_id == MERGED} <= {"Gypsum Punning Works"}
 
 
 # -- the full per-activity visual guide reaches the prompt ------------------------------------------------
@@ -326,3 +326,161 @@ def test_activity_guide_cues_survive_prompt_trimming(aid):
     text = _rendered(aid)
     missing = [c for c in _GUIDE_CUES[aid] if c not in text]
     assert not missing, f"{aid} lost cues in the rendered block: {missing}"
+
+
+# -- 5b. Tiling in ANY wet area means waterproofing is done --------------------------------------------------
+
+def _wet(unit):
+    from app.services.construction_progress_providers.sequence_inference import apply_wet_area_tiling_rule
+
+    apply_wet_area_tiling_rule(unit)
+    return unit
+
+
+def test_toilet_floor_tiling_that_has_only_started_still_means_waterproofing_is_done():
+    # Waterproofing goes under the whole floor before the first tile, so a half-tiled toilet is fully waterproofed.
+    unit = _infer({"flat.toilet_utility_balcony_flooring_14": _direct(40.0), "flat.waterproofing_8": _direct(10.0)})
+    unit = _wet(unit)
+    wp = unit["flat.waterproofing_8"]
+    assert wp["pct"] == 100.0 and wp["detection"] == "inferred" and wp["direct_pct"] == 10.0
+    assert wp["inferred_from"] == "flat.toilet_utility_balcony_flooring_14"
+
+
+def test_toilet_wall_tiling_alone_means_waterproofing_is_done():
+    unit = _wet({"flat.toilet_utility_dado_15": _direct(30.0)})
+    assert unit["flat.waterproofing_8"]["pct"] == 100.0
+    assert unit["flat.waterproofing_8"]["inferred_from"] == "flat.toilet_utility_dado_15"
+
+
+def test_balcony_with_laid_tiles_is_waterproofed_even_though_it_has_no_tiling_activity():
+    wp = _direct(35.0)
+    wp["indicators_found"] = ["floor tiles laid on balcony", "tile joints"]
+    unit = _wet({"flat.waterproofing_8": wp})
+    assert unit["flat.waterproofing_8"]["pct"] == 100.0 and unit["flat.waterproofing_8"]["detection"] == "inferred"
+
+
+def test_blue_protective_sheet_over_a_wet_floor_counts_as_tiled():
+    wp = _direct(0.0)
+    wp["indicators_found"] = ["blue protective sheet over the floor"]
+    assert _wet({"flat.waterproofing_8": wp})["flat.waterproofing_8"]["pct"] == 100.0
+
+
+def test_even_an_unknown_waterproofing_reading_is_credited_when_tiles_are_named():
+    wp = {"pct": None, "conf": 60.0, "indicators_found": ["wall tiles up to dado height"], "evidence_ids": [], "capture_id": ""}
+    assert _wet({"flat.waterproofing_8": wp})["flat.waterproofing_8"]["pct"] == 100.0
+
+
+def test_stacked_or_negated_tiles_do_not_count_as_laid_tiles():
+    from app.services.construction_progress_providers.sequence_inference import indicates_laid_tiles
+
+    assert not indicates_laid_tiles(["tiles stacked in the corner", "boxes of tiles", "no tiles laid", "tiles leaning on wall"])
+    assert not indicates_laid_tiles(["bare grey screed", "dark dampness"])
+    assert indicates_laid_tiles(["no coating visible", "floor tiles laid with even joints"])
+    wp = _direct(20.0)
+    wp["indicators_found"] = ["stacked tiles", "brush coating near drain"]
+    unit = _wet({"flat.waterproofing_8": wp})
+    assert unit["flat.waterproofing_8"]["pct"] == 20.0 and unit["flat.waterproofing_8"]["detection"] == "direct"
+
+
+def test_unreliable_or_zero_tiling_does_not_credit_waterproofing():
+    weak = _direct(60.0)
+    weak["conf"] = 30.0
+    assert "flat.waterproofing_8" not in _wet({"flat.toilet_utility_balcony_flooring_14": weak})
+    assert "flat.waterproofing_8" not in _wet({"flat.toilet_utility_balcony_flooring_14": _direct(0.0)})
+    assert "flat.waterproofing_8" not in _wet({})
+
+
+def test_already_complete_waterproofing_is_left_alone():
+    wp = _direct(100.0)
+    wp["indicators_found"] = ["brush coating with upturn"]
+    out = _wet({"flat.waterproofing_8": wp, "flat.toilet_utility_dado_15": _direct(80.0)})
+    assert out["flat.waterproofing_8"]["detection"] == "direct"
+
+
+def test_model_is_told_tiles_are_the_nameable_element_for_waterproofing():
+    from app.services.construction_progress_providers import vllm_provider as vp
+
+    prompt = vp._SYSTEM_PROMPT
+    assert "Exception for Waterproofing Works" in prompt and "floor tiles" in prompt
+    block = ar.render_rule_block("flat.waterproofing_8").lower()
+    assert "step 1" in block and "tiling" in block and "balcony" in block
+    assert len(ar.render_rule_block("flat.waterproofing_8")) <= ar._MAX_BLOCK_CHARS + 40
+
+
+def test_pipeline_waterproofing_is_credited_in_toilet_balcony_and_utility_but_not_dry_rooms():
+    provider = VllmConstructionProgressProvider()
+    tiles = {"completion_pct": 30.0, "confidence_pct": 70.0, "evidence": "tiles laid", "indicators_found": ["floor tiles laid"]}
+    per_capture = {
+        "toilet": {"flat.toilet_utility_balcony_flooring_14": _e(40.0)},       # tiling started, waterproofing never read
+        "balcony": {"flat.waterproofing_8": dict(tiles)},                      # the only signal a balcony has
+        "utility": {"flat.waterproofing_8": {"completion_pct": 15.0, "confidence_pct": 70.0, "evidence": "slurry", "indicators_found": ["coating near drain"]}},
+        "bedroom": {"flat.vitrified_flooring_16": _e(60.0)},
+    }
+
+    async def fake(capture, activities, **_):
+        return per_capture[capture.capture_id]
+
+    provider._assess_capture = fake  # type: ignore[method-assign]
+    caps = [
+        CaptureRef(capture_id=k, pin_id=k, room_name=n, flat_name="Flat 1", captured_at=None, image_url="x")
+        for k, n in (("toilet", "Toilet"), ("balcony", "Balcony"), ("utility", "Utility"), ("bedroom", "Bedroom-1"))
+    ]
+    result = asyncio.run(provider.assess_floor_progress(
+        floor_id="f", activities=CORE_ACTIVITIES, captures=caps, as_of=datetime.now(timezone.utc),
+        flat_room_rosters={"Flat 1": ["Toilet", "Balcony", "Utility", "Bedroom-1"]},
+    ))
+    rooms = {r.room_name: {a.activity_id: a for a in r.activities} for fp in result.flat_progress for r in fp.rooms}
+    assert rooms["Toilet"]["flat.waterproofing_8"].completion_pct == 100.0        # half-tiled floor => waterproofed
+    assert rooms["Balcony"]["flat.waterproofing_8"].completion_pct == 100.0       # laid tiles seen on the balcony
+    assert rooms["Utility"]["flat.waterproofing_8"].completion_pct == 15.0        # coating only, no tiles: stays as read
+    assert "flat.waterproofing_8" not in rooms["Bedroom-1"]                       # dry room: not applicable
+
+
+# -- Removed from the checklist: Railing, Service Lines, Putty, Paint, Electrical Wiring --------------------
+
+REMOVED = (
+    "flat.railing_42", "flat.core_service_lines", "flat.putty_39", "flat.paint_40", "flat.electrical_wiring_23",
+    "common.mep_works_fire_fighting_electrical_0", "common.putty_10", "common.paint_11",
+)
+REMOVED_NAMES = {"Railing", "Service Lines", "Putty", "Paint", "Electrical Wiring"}
+
+
+def test_removed_activities_are_not_tracked_anywhere_but_old_reports_can_still_be_read():
+    from app.services.construction_progress_providers.activities import CORE_IDS, RETIRED_HEADLINE_IDS
+    from app.services.construction_progress_service import hide_retired_activities
+
+    assert not set(REMOVED) & set(CORE_IDS)
+    assert set(REMOVED) <= NOT_APPLICABLE_IDS and set(REMOVED) <= RETIRED_HEADLINE_IDS
+    assert not REMOVED_NAMES & {a.name for a in CORE_ACTIVITIES}
+    assert [a.name for a in CORE_FLAT_ACTIVITIES] == [
+        "Screed Works", "Gypsum Punning Works", "Waterproofing Works", "Toilet Flooring Works", "Toilet Dado Works",
+        "Vitrified Flooring Works", "Internal Door Frames", "Door Shutters", "Windows",
+    ]
+    assert [a.name for a in CORE_COMMON_ACTIVITIES] == ["Gypsum Punning Works"]
+    # Old snapshots still open: the removed rows are hidden, everything else stays, stored data is untouched.
+    rows = [_act(aid, 40.0, "old") for aid in REMOVED] + [_act("flat.windows_43", 10.0)]
+    stored = {"activities": rows, "flatProgress": [{"flatName": "Flat 1", "rooms": [_room("Balcony", *rows)]}]}
+    shown = hide_retired_activities(copy.deepcopy(stored))
+    assert [a["activityId"] for a in shown["activities"]] == ["flat.windows_43"]
+    assert [a["activityId"] for a in shown["flatProgress"][0]["rooms"][0]["activities"]] == ["flat.windows_43"]
+    assert len(stored["activities"]) == len(REMOVED) + 1
+
+
+def test_removed_activities_are_never_asked_of_the_model_or_scored():
+    provider = VllmConstructionProgressProvider()
+    asked: list[str] = []
+
+    async def fake(capture, activities, **_):
+        asked.extend(a.activity_id for a in activities)
+        # The model volunteers readings for removed activities anyway: they must be dropped.
+        return {aid: {"completion_pct": 100.0, "confidence_pct": 90.0, "evidence": "e", "indicators_found": ["x"]} for aid in REMOVED}
+
+    provider._assess_capture = fake  # type: ignore[method-assign]
+    caps = [CaptureRef(capture_id="a", pin_id="a", room_name="Balcony", flat_name="Flat 1", captured_at=None, image_url="x")]
+    result = asyncio.run(provider.assess_floor_progress(
+        floor_id="f", activities=CORE_ACTIVITIES, captures=caps, as_of=datetime.now(timezone.utc),
+        flat_room_rosters={"Flat 1": ["Balcony"]},
+    ))
+    assert not set(REMOVED) & set(asked)
+    assert not set(REMOVED) & {a.activity.activity_id for a in result.activities}
+    assert not set(REMOVED) & {a.activity_id for fp in result.flat_progress for r in fp.rooms for a in r.activities}

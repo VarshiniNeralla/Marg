@@ -21,8 +21,6 @@ import FloorOverviewHero from '@/components/ConstructionProgress/FloorOverviewHe
 import ExecutiveSummaryPanel from '@/components/ConstructionProgress/ExecutiveSummaryPanel';
 import ActivitySection from '@/components/ConstructionProgress/ActivitySection';
 import FloorPlanHeatmapOverlay from '@/components/ConstructionProgress/FloorPlanHeatmapOverlay';
-import ProgressTimelineChart from '@/components/ConstructionProgress/ProgressTimelineChart';
-import ProgressComparisonView from '@/components/ConstructionProgress/ProgressComparisonView';
 import ConfirmDialog from '@shared/components/ConfirmDialog/ConfirmDialog';
 import AnalysisSourcePicker from '@/features/analysisSource/AnalysisSourcePicker';
 import { ANALYSIS_SOURCE_LABEL, DEFAULT_ANALYSIS_SOURCE, normalizeAnalysisSource, type AnalysisSource } from '@/utils/analysisSource';
@@ -517,14 +515,6 @@ export default function ConstructionProgressDashboardPage() {
 
           <Box sx={{ mb: 3 }}>
             <ExecutiveSummaryPanel summary={snapshot.executiveSummary} />
-          </Box>
-
-          <Box sx={{ mb: 3 }}>
-            <ProgressTimelineChart floorId={snapshot.floorId} />
-          </Box>
-
-          <Box sx={{ mb: 3 }}>
-            <ProgressComparisonView floorId={snapshot.floorId} />
           </Box>
 
           <Box sx={{ mb: 3 }}>

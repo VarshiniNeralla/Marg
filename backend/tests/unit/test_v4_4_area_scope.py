@@ -157,7 +157,7 @@ def test_flat_fully_complete_requires_all_required_rooms_and_every_applicable_ac
             for a in CORE_FLAT_ACTIVITIES:
                 if not _activity_applies_to_room(a, room):
                     continue
-                if skip_one and room == "Kitchen" and a.activity_id == "flat.electrical_wiring_23":
+                if skip_one and room == "Kitchen" and a.activity_id == "flat.windows_43":
                     continue
                 pct.setdefault(a.activity_id, {})[unit] = 100.0
                 conf.setdefault(a.activity_id, {})[unit] = 90.0

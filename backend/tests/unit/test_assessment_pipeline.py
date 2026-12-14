@@ -76,9 +76,9 @@ def test_string_lists_are_cleaned_and_capped():
 
 
 def test_prompt_checklist_carries_the_activity_specific_rules():
-    punning = next(a for a in CORE_ACTIVITIES if a.activity_id == "flat.putty_39")
-    text = _activities_checklist_text([punning], surface_group="walls")
-    assert "flat.putty_39" in text
+    windows = next(a for a in CORE_ACTIVITIES if a.activity_id == "flat.windows_43")
+    text = _activities_checklist_text([windows], surface_group="openings")
+    assert "flat.windows_43" in text
     assert "Proof needed" in text
     assert "NOT proof" in text or "Not proof" in text or "not proof" in text.lower()
 
@@ -87,24 +87,24 @@ def test_prompt_checklist_carries_the_activity_specific_rules():
 
 def test_unknown_readings_are_not_zero_and_not_in_the_floor_average():
     per = {"a": {
-        "flat.putty_39": item(None, 60.0),
+        "flat.windows_43": item(None, 60.0),
         "flat.core_punning": None,
         "flat.wall_punning_4": item(100.0, 90.0),
     }}
     per["a"].pop("flat.core_punning")
     r = run(per, [cap("a", "Living")])
     acts = room_acts(r, "Living")
-    assert acts["flat.putty_39"].assessment_status == "unable_to_determine"
-    assert acts["flat.putty_39"].review_required is False
-    assert acts["flat.putty_39"].evidence_capture_ids == []
+    assert acts["flat.windows_43"].assessment_status == "unable_to_determine"
+    assert acts["flat.windows_43"].review_required is False
+    assert acts["flat.windows_43"].evidence_capture_ids == []
     floor = {a.activity.activity_id: a for a in r.activities}
-    assert floor["flat.putty_39"].completion_pct == 0.0
-    assert floor["flat.putty_39"].coverage_pct == 0.0          # nobody could establish it
+    assert floor["flat.windows_43"].completion_pct == 0.0
+    assert floor["flat.windows_43"].coverage_pct == 0.0          # nobody could establish it
 
 
 def test_evidence_images_belong_to_the_activity_and_room():
     per = {
-        "a": {"flat.wall_punning_4": item(80.0, 90.0), "flat.putty_39": item(0.0, 90.0)},
+        "a": {"flat.wall_punning_4": item(80.0, 90.0), "flat.windows_43": item(0.0, 90.0)},
         "b": {"flat.wall_punning_4": item(80.0, 90.0)},
     }
     r = run(per, [cap("a", "Living"), cap("b", "Kitchen")])
@@ -112,7 +112,7 @@ def test_evidence_images_belong_to_the_activity_and_room():
     kitchen = room_acts(r, "Kitchen")
     assert living["flat.core_punning"].evidence_capture_ids == ["a"]
     assert kitchen["flat.core_punning"].evidence_capture_ids == ["b"]     # never the other room's photo
-    assert living["flat.putty_39"].evidence_capture_ids == []    # 0 % -> no photo attached
+    assert living["flat.windows_43"].evidence_capture_ids == []    # 0 % -> no photo attached
     for room_name, acts in (("Living", living), ("Kitchen", kitchen)):
         for a in acts.values():
             for d in a.evidence_details:
@@ -120,16 +120,16 @@ def test_evidence_images_belong_to_the_activity_and_room():
 
 
 def test_inferred_completion_is_labelled_and_points_at_the_driving_photo():
-    per = {"a": {"flat.paint_40": item(90.0, 90.0)}}
+    per = {"a": {"flat.vitrified_flooring_16": item(90.0, 90.0)}}
     r = run(per, [cap("a", "Living")])
     acts = room_acts(r, "Living")
-    assert acts["flat.paint_40"].detection_type == "direct"
-    assert acts["flat.putty_39"].detection_type == "inferred"
-    assert acts["flat.putty_39"].inferred_from == "flat.paint_40"
-    assert acts["flat.putty_39"].evidence_capture_ids == ["a"]
-    assert acts["flat.putty_39"].evidence_details[0]["role"] == "inferred"
-    # Service lines are never inferred from a finished surface.
-    assert "flat.core_service_lines" not in acts
+    assert acts["flat.vitrified_flooring_16"].detection_type == "direct"
+    assert acts["flat.floor_screed_1"].detection_type == "inferred"
+    assert acts["flat.floor_screed_1"].inferred_from == "flat.vitrified_flooring_16"
+    assert acts["flat.floor_screed_1"].evidence_capture_ids == ["a"]
+    assert acts["flat.floor_screed_1"].evidence_details[0]["role"] == "inferred"
+    # Activities that are no longer recorded never come back, not even by inference.
+    assert "flat.core_service_lines" not in acts and "flat.putty_39" not in acts
 
 
 def test_conflicting_captures_in_one_room_use_the_lower_reading_without_a_flag():

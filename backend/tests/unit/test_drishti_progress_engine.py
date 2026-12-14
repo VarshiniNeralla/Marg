@@ -23,7 +23,8 @@ from app.services.drishti_service import DrishtiService
 from app.services.drishti_view import activity_basis, compact_activity, prepare_payload_for_llm
 from tests.unit.test_drishti_service import _FakeConversationCollection, _make_db
 
-PUTTY, PAINT, FLOOR = "flat.putty_39", "flat.paint_40", "flat.vitrified_flooring_16"
+# Stand-ins for activities that are still on the checklist (Putty and Paint are no longer recorded).
+PUTTY, PAINT, FLOOR = "flat.waterproofing_8", "flat.windows_43", "flat.vitrified_flooring_16"
 PUTTY2 = "flat.gypsum_41"
 
 

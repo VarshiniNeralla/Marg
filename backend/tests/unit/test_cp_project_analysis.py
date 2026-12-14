@@ -25,7 +25,7 @@ from app.services.construction_progress_scope_service import ConstructionProgres
 ORG = str(ObjectId())
 REQUESTER = "user-requester"
 SCREED = "flat.floor_screed_1"
-PAINT = "flat.paint_40"
+PAINT = "flat.vitrified_flooring_16"  # stand-in: Paint is no longer recorded, any core activity will do
 
 
 @pytest.fixture

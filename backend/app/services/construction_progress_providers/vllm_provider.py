@@ -76,7 +76,11 @@ from app.services.construction_progress_providers.progress_aggregation import (
     room_metrics,
     status_for_pct,
 )
-from app.services.construction_progress_providers.sequence_inference import apply_sequence_inference
+from app.services.construction_progress_providers.sequence_inference import (
+    WATERPROOFING_ID,
+    apply_sequence_inference,
+    apply_wet_area_tiling_rule,
+)
 
 # A capture the model itself was unsure about (weak/indirect/partial view)
 # must not surface as "evidence" for a floor-wide activity card — see the
@@ -593,7 +597,7 @@ Return only valid JSON.
 
 ## 10. PRESENT FIRST, proof and JSON schema (exact output format)
 
-PRESENT FIRST (every item): set "present" to "yes" only if you can SEE and NAME the element the activity is about (for example the gypsum boards, the railing, the window frame, the putty skim, the paint roller marks) in the photos; "no" if it is not there; "unclear" if you cannot tell. If present is not "yes" you get NO progress number for the item. Exception for Gypsum / Punning Works: a white, smooth, uniformly finished wall with an even surface, or workers applying gypsum or punning, IS a nameable element for that activity (it is not evidence for Putty or Paint). "seen" is the named element in a few words (for example "board joints", "roller cut-in line", "white even wall finish"); "" if none.
+PRESENT FIRST (every item): set "present" to "yes" only if you can SEE and NAME the element the activity is about (for example the gypsum boards, the railing, the window frame, the putty skim, the paint roller marks) in the photos; "no" if it is not there; "unclear" if you cannot tell. If present is not "yes" you get NO progress number for the item. Exception for Gypsum Punning Works: a white, smooth, uniformly finished wall with an even surface, or workers applying gypsum or punning, IS a nameable element for that activity (it is not evidence for Putty or Paint). Exception for Waterproofing Works: the coating is hidden once tiles are laid, so in a toilet, balcony, utility or sit-out a tiled floor, tiles being laid, a blue protective sheet over tiles, or (in a toilet) tiled walls IS the nameable element. This is an explicitly authorised project rule (tiling means waterproofing was completed beneath it), so section 7's "do not infer earlier work" does not apply to it: answer present "yes", seen "floor tiles" (or "wall tiles"), state "completed", and name the tiles in indicators_found. Stacked, boxed or leaning tiles are not laid tiles. If the wet-area floor is bare, look for the coating instead. "seen" is the named element in a few words (for example "board joints", "roller cut-in line", "white even wall finish"); "" if none.
 
 PROOF: indicators_found must name real visible elements (never a negation such as "no grid"). A reading above 0 is only kept when indicators_found names the activity's own proof (see "Proof needed" in its rules); otherwise it is discarded as unknown.
 
@@ -1014,8 +1018,12 @@ class VllmConstructionProgressProvider(ConstructionProgressProvider):
         # -- Sequence inference per room (configurable dependency graph) -------
         # A directly detected later activity may prove an earlier one; those are stored as INFERRED, never
         # as direct detections, and sequence conflicts are flagged for review instead of being zeroed.
-        for unit_map in per_unit_best.values():
+        wp_def = activities_by_id.get(WATERPROOFING_ID)
+        for (_flat, _room), unit_map in per_unit_best.items():
             apply_sequence_inference(unit_map)
+            # Project rule: laid tiles in a toilet / balcony / utility / sit-out mean its waterproofing is done.
+            if wp_def is not None and _activity_applies_to_room(wp_def, _room):
+                apply_wet_area_tiling_rule(unit_map)
         _merge_components_per_unit(per_unit_best, activities)
 
         # -- Split into strict / lenient dicts by confidence --------------------

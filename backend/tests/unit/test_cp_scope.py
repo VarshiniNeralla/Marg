@@ -30,8 +30,8 @@ from app.services.construction_progress_scope_service import (
 
 ORG = "org-1"
 SCREED = "flat.floor_screed_1"
-PAINT = "flat.paint_40"
-GYPSUM = "flat.windows_43"  # any selectable core id (Gypsum is now part of Gypsum / Punning Works)
+PAINT = "flat.vitrified_flooring_16"  # stand-in: Paint is no longer recorded, any selectable core id will do
+GYPSUM = "flat.windows_43"  # any selectable core id (Gypsum is now part of Gypsum Punning Works)
 
 
 @pytest.fixture

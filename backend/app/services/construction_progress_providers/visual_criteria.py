@@ -53,7 +53,7 @@ VISUAL_CRITERIA: dict[str, str] = {
         "corners, reveals, columns, grey/raw/rough patches. Anchors: 0–20 small; 25–40 "
         "limited; 45–60 ~half; 65–75 most with clear unfinished; 80–90 only if unfinished "
         "genuinely small; 100 all observable planes. Large unfinished region → not 90+. "
-        "Clearly punned majority may be 80-90%. PROJECT RULE (Gypsum / Punning is ONE activity): white, smooth, uniformly finished walls with even surfaces and no rough patches are the primary evidence of completed gypsum/punning; workers applying gypsum or punning mean it has started. Judge the extent of wall coverage across the room. Coloured paint with roller marks means this stage is complete beneath it."
+        "Clearly punned majority may be 80-90%. PROJECT RULE (Gypsum Punning is ONE activity): white, smooth, uniformly finished walls with even surfaces and no rough patches are the primary evidence of completed gypsum/punning; workers applying gypsum or punning mean it has started. Judge the extent of wall coverage across the room. Coloured paint with roller marks means this stage is complete beneath it."
     ),
     "flat.main_door_frame_5": (
         "DRAFT. In progress: main-entrance frame partially set, shims/foam, no shutter. "
@@ -82,7 +82,7 @@ VISUAL_CRITERIA: dict[str, str] = {
         "wet-area floor+upturn area. Bare screed/slab = 0; coating on part of floor or no "
         "wall upturn = 30-60; fully coated with upturns and corners = 90-100. Ponding "
         "test water on a coated floor indicates completion. "
-        "Also look for waterproofing around floor drains and dark or coloured membranes on balcony floors. PROJECT RULE: if toilet tiling is completed (floor and/or wall tiles), waterproofing there is completed (100); the same applies to a balcony whose floor tiling is completed. Dark dampness or dirt is NOT coating."
+        "Also look for waterproofing around floor drains and dark or coloured membranes on balcony floors. PROJECT RULE: check the floor first. If tiles are laid (or being laid, or under a blue protective sheet) on a toilet, balcony, utility or sit-out floor, or on the toilet walls, the waterproofing there is completed (100): the coating is hidden under the tiles. Stacked or leaning tiles do not count. Dark dampness or dirt is NOT coating."
     ),
     "flat.toilet_door_frame_9": (
         "DRAFT. In progress: toilet door frame leaning/propped, gaps at wall. Complete: "
@@ -258,7 +258,7 @@ VISUAL_CRITERIA: dict[str, str] = {
         "rollers stored in the room are material only (0)."
     ),
     "flat.gypsum_41": (
-        "DRAFT (v5.0). Gypsum / Punning is ONE combined activity (never scored twice). Gypsum = gypsum plaster or gypsum board lining on WALLS. "
+        "DRAFT (v5.0). Gypsum Punning is ONE combined activity (never scored twice). Gypsum = gypsum plaster or gypsum board lining on WALLS. "
         "% = finished visible wall area / visible wall area. Primary evidence: white, smooth, uniformly finished walls with even surfaces and no rough patches; also "
         "board joints, screw heads, jointing tape or workers applying gypsum. "
         "Boards stacked or leaning = 0. Ceiling boards are not part of this."

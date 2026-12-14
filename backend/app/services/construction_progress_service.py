@@ -243,7 +243,7 @@ def hide_retired_activities(payload: dict[str, Any]) -> dict[str, Any]:
 
     * Not Applicable activities (false ceiling) are never shown, so an older snapshot can never display
       them as pending work.
-    * A stored Gypsum row is hidden when the same list already has the merged Gypsum / Punning Works row,
+    * A stored Gypsum row is hidden when the same list already has the merged Gypsum Punning Works row,
       so the one combined activity is never shown twice.
     Stored documents are not touched; callers pass a copy.
     """
@@ -257,8 +257,8 @@ def hide_retired_activities(payload: dict[str, Any]) -> dict[str, Any]:
         out: list[Any] = []
         for a in rows:
             aid = a.get("activityId") if isinstance(a, dict) else None
-            if aid in (merged_id, "common.wall_punning_works_1") and isinstance(a, dict) and a.get("activityName") != "Gypsum / Punning Works":
-                a["activityName"] = "Gypsum / Punning Works"
+            if aid in (merged_id, "common.wall_punning_works_1") and isinstance(a, dict) and a.get("activityName") != "Gypsum Punning Works":
+                a["activityName"] = "Gypsum Punning Works"
             if aid in NOT_APPLICABLE_IDS or (has_merged and aid == gypsum_id):
                 continue
             out.append(a)
