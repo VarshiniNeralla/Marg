@@ -16,7 +16,7 @@ export function projectRunPath(projectId: string): string {
 
 /**
  * Shape a whole-project run like a floor job so the app-wide indicator and watcher can treat both the same.
- * Unlike a floor job, a project run knows its real progress: floors finished out of floors queued.
+ * A project run knows how many floors are finished; the floor in progress is estimated from its start time.
  */
 export function projectRunToJob(run: BackgroundProjectRun): BackgroundAnalysisJob {
   const queued = run.floorsQueued ?? 0;
@@ -37,6 +37,7 @@ export function projectRunToJob(run: BackgroundProjectRun): BackgroundAnalysisJo
     floorsDone: finished,
     floorsQueued: queued,
     currentFloorName: run.current?.floorName ?? null,
+    currentFloorStartedAt: run.current?.startedAt ?? null,
     error: run.state === 'failed' ? run.errors?.[0]?.message ?? null : null,
   };
 }

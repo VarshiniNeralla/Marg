@@ -50,6 +50,13 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _present_current(current: Any) -> Any:
+    """The floor a run is on, with when it started (UTC marker kept) so the UI can estimate progress within it."""
+    if not isinstance(current, dict):
+        return current
+    return {**current, "startedAt": iso_utc(current.get("startedAt"))}
+
+
 def serialize_project_job(doc: dict[str, Any]) -> dict[str, Any]:
     return {
         "jobId": str(doc["_id"]),
@@ -69,7 +76,7 @@ def serialize_project_job(doc: dict[str, Any]) -> dict[str, Any]:
         "floorsSkippedNoPhotos": int(doc.get("floorsSkippedNoPhotos") or 0),
         "floorsDone": int(doc.get("floorsDone") or 0),
         "floorsFailed": int(doc.get("floorsFailed") or 0),
-        "current": doc.get("current"),
+        "current": _present_current(doc.get("current")),
         "errors": list(doc.get("errors") or []),
     }
 
@@ -294,7 +301,7 @@ class ConstructionProgressProjectJobService:
             await self._db[COLLECTION_PROJECT_JOBS].update_one(
                 {"_id": job_id},
                 {"$set": {
-                    "current": {"floorId": floor_id, "floorName": entry.get("floorName", "")},
+                    "current": {"floorId": floor_id, "floorName": entry.get("floorName", ""), "startedAt": _utcnow()},
                     "heartbeatAt": _utcnow(), "updatedAt": _utcnow(),
                 }},
             )
