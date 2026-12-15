@@ -82,6 +82,20 @@ describe('run helpers', () => {
     expect(runPct({ state: 'completed', floorsTotal: 2, floorsDone: 5, floorsFailed: 0 })).toBe(100);
     expect(runPct(null)).toBe(0);
   });
+
+  it('adds an estimate for the floor being analysed, so a running project is not stuck at 0%', () => {
+    const now = Date.now();
+    const started = new Date(now - 90_000).toISOString();
+    const running = { state: 'running' as const, floorsTotal: 2, floorsQueued: 2, floorsDone: 0, floorsFailed: 0, current: { floorId: 'f1', floorName: 'Floor 6', startedAt: started } };
+    const pct = runPct(running, now);
+    expect(pct).toBeGreaterThan(0);
+    expect(pct).toBeLessThan(50);
+    expect(runPct(running, now + 120_000)).toBeGreaterThan(pct);
+    // no start time known yet: falls back to floors finished
+    expect(runPct({ ...running, current: { floorId: 'f1', floorName: 'Floor 6' } }, now)).toBe(0);
+    // a run that has ended shows plain floors finished, never an estimate
+    expect(runPct({ ...running, state: 'partial', floorsDone: 1, floorsFailed: 1 }, now)).toBe(100);
+  });
   it('words each state', () => {
     expect(runLabel({ state: 'running', floorsTotal: 4, floorsDone: 1, floorsFailed: 0, current: { floorId: 'x', floorName: 'Floor 3' } }))
       .toBe('Analysing Floor 3 (1 of 4 done)');

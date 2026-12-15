@@ -16,6 +16,10 @@ export interface TimedJob {
   createdAt?: string | null;
   /** A real percentage when the server reports one (whole-project runs); otherwise progress is estimated. */
   progressPct?: number | null;
+  /** Whole-project runs: floors finished of floors queued, and when the current floor started. */
+  floorsDone?: number;
+  floorsQueued?: number;
+  currentFloorStartedAt?: string | null;
 }
 
 /** Soft stage labels: elapsed time picks which hint to show. */
@@ -48,9 +52,32 @@ export function jobElapsedSec(job: Pick<TimedJob, 'startedAt' | 'createdAt'>, no
   return Math.max(0, Math.floor((nowMs - t) / 1000));
 }
 
+/**
+ * Whole-project run progress: floors finished, plus an estimated share of the floor being analysed.
+ * Each floor takes a few minutes and the server only reports it once it is finished, so without the
+ * estimate the bar would sit at 0% until the first floor completes. Never reaches 100 on its own.
+ */
+export function projectRunPct(
+  floorsDone: number,
+  floorsQueued: number,
+  currentFloorStartedAt: string | null | undefined,
+  nowMs: number,
+): number {
+  if (!(floorsQueued > 0)) return 0;
+  const finished = Math.max(0, Math.min(floorsQueued, floorsDone));
+  const start = parseServerTime(currentFloorStartedAt);
+  const inFloor = finished < floorsQueued && start !== null
+    ? softProgressPct(Math.max(0, Math.floor((nowMs - start) / 1000))) / 100
+    : 0;
+  return Math.max(0, Math.min(99, Math.round(((finished + inFloor) / floorsQueued) * 100)));
+}
+
 /** Estimated progress for any job: 100 when completed, the soft estimate while running. */
 export function jobProgressPct(job: TimedJob, nowMs: number): number {
   if (job.status === 'completed') return 100;
+  if (typeof job.floorsQueued === 'number' && job.floorsQueued > 0 && typeof job.floorsDone === 'number') {
+    return projectRunPct(job.floorsDone, job.floorsQueued, job.currentFloorStartedAt, nowMs);
+  }
   if (typeof job.progressPct === 'number') return Math.max(0, Math.min(99, Math.round(job.progressPct)));
   return softProgressPct(jobElapsedSec(job, nowMs));
 }

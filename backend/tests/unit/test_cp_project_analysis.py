@@ -354,6 +354,28 @@ async def test_progress_is_visible_while_running(db, jobs, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_the_floor_in_progress_carries_a_utc_start_time_for_the_progress_estimate(db, jobs, monkeypatch):
+    """The UI estimates progress inside a floor from when it started; without this the bar sits at 0% until a floor ends."""
+    await _world(db)
+    seen: list[dict] = []
+
+    async def analyze_floor(self, org_id, floor_id, as_of=None, analyzed_by=None, source="captures"):
+        seen.append(await jobs.get_status(org_id=ORG, project_id="p1"))
+        return {"snapshotId": "s", "overallProgressPct": 1.0}
+
+    monkeypatch.setattr(floor_job_mod.ConstructionProgressService, "analyze_floor", analyze_floor)
+    job = await jobs.start(org_id=ORG, project_id="p1", analyzed_by=REQUESTER)
+    before = datetime.now(timezone.utc) - timedelta(seconds=5)
+    await jobs.run_job(job["jobId"])
+    for status in seen:
+        started = status["current"]["startedAt"]
+        assert isinstance(started, str) and started.endswith("Z")  # UTC marker, so browsers do not read it as local time
+        assert datetime.fromisoformat(started.replace("Z", "+00:00")) >= before
+    # a run that has ended has no current floor
+    assert (await jobs.get_status(org_id=ORG, project_id="p1"))["current"] is None
+
+
+@pytest.mark.asyncio
 async def test_one_failing_floor_makes_the_run_partial_and_the_rest_still_run(db, jobs, monkeypatch):
     await _world(db)
     calls: list[str] = []

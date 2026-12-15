@@ -362,6 +362,8 @@ export interface BackgroundAnalysisJob extends AnalyzeJob {
   floorsQueued?: number;
   /** The floor a project run is on right now. */
   currentFloorName?: string | null;
+  /** When the run started the floor it is on now; drives the estimate between floor completions. */
+  currentFloorStartedAt?: string | null;
 }
 
 // ── Activity scope (which core activities the AI assesses on a floor) ────────
@@ -408,7 +410,7 @@ export interface ProjectRunStatus {
   floorsSkippedNoPhotos?: number;
   floorsDone: number;
   floorsFailed: number;
-  current?: { floorId: string; floorName: string } | null;
+  current?: { floorId: string; floorName: string; startedAt?: string | null } | null;
   errors?: { floorId: string; message: string }[];
 }
 

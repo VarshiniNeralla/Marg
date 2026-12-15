@@ -134,6 +134,14 @@ export default function ProjectAnalysisPage() {
 
   const run = statusQ.data ?? overview.data?.lastRun ?? null;
   const running = isRunActive(run?.state) || start.isPending;
+  // Re-render each second while a run is active so the in-floor estimate moves.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!running) return undefined;
+    setNow(Date.now());
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [running]);
   const data = overview.data;
 
   // Only floors that really have photos, and only towers that own at least one of them. Floors with nothing captured
@@ -225,9 +233,9 @@ export default function ProjectAnalysisPage() {
         <Box data-testid="run-progress" sx={{ p: 2, mb: 2.5, borderRadius: '14px', border: `1.5px solid ${P.border}`, backgroundColor: '#fff' }}>
           <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, mb: 1 }}>
             <Typography sx={{ fontSize: '0.875rem', fontWeight: 700, color: P.strong }}>{runLabel(run)}</Typography>
-            <Typography sx={{ fontSize: '0.875rem', fontWeight: 700, color: P.strong }}>{runPct(run)}%</Typography>
+            <Typography sx={{ fontSize: '0.875rem', fontWeight: 700, color: P.strong }}>{runPct(run, now)}%</Typography>
           </Box>
-          <LinearProgress variant="determinate" value={runPct(run)} sx={{ height: 8, borderRadius: 4 }} />
+          <LinearProgress variant="determinate" value={runPct(run, now)} sx={{ height: 8, borderRadius: 4 }} />
           {!!run.errors?.length && (
             <Alert severity="warning" sx={{ mt: 1.5 }}>
               {run.errors.length} floor{run.errors.length === 1 ? '' : 's'} failed. {run.errors[0].message}

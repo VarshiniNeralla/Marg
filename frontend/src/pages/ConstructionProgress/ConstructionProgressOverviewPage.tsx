@@ -129,6 +129,14 @@ function RunStatusPanel({ projectId, onFinished }: { projectId: string; onFinish
   const run = statusQ.data ?? null;
   const active = isRunActive(run?.state);
   const wasActive = React.useRef(false);
+  // Re-render each second while a run is active so the in-floor estimate moves.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return undefined;
+    setNow(Date.now());
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [active]);
 
   // When a run that was in flight finishes: say how it went once, and reload the report list.
   useEffect(() => {
@@ -155,10 +163,10 @@ function RunStatusPanel({ projectId, onFinished }: { projectId: string; onFinish
           <CircularProgress size={16} sx={{ color: colors.primary }} />
           <Typography sx={{ fontSize: '0.9375rem', fontWeight: 700, color: P.strong }}>Analysis running</Typography>
         </Box>
-        <Typography sx={{ fontSize: '0.8125rem', fontWeight: 700, color: P.strong }}>{runPct(run)}%</Typography>
+        <Typography sx={{ fontSize: '0.8125rem', fontWeight: 700, color: P.strong }}>{runPct(run, now)}%</Typography>
       </Box>
       <Typography sx={{ fontSize: '0.8125rem', color: P.muted, mb: 1 }}>{runLabel(run)}</Typography>
-      <LinearProgress variant="determinate" value={runPct(run)} sx={{ height: 8, borderRadius: 4 }} />
+      <LinearProgress variant="determinate" value={runPct(run, now)} sx={{ height: 8, borderRadius: 4 }} />
       {(run.floorsSkippedNoPhotos ?? 0) > 0 && (
         <Typography sx={{ fontSize: '0.75rem', color: P.muted, mt: 1 }}>
           {run.floorsSkippedNoPhotos} floor{run.floorsSkippedNoPhotos === 1 ? '' : 's'} skipped: no photos to analyse.

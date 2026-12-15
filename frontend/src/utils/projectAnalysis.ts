@@ -1,6 +1,7 @@
 import type {
   ProjectFloorRow, ProjectFloorStatus, ProjectRunState, ProjectRunStatus, ProjectTowerRow,
 } from '@/services/constructionProgressService';
+import { projectRunPct } from './analysisProgress';
 import { floorRank } from './floorNaming';
 
 export interface ProjectHeadline {
@@ -207,12 +208,16 @@ export function isRunActive(state: ProjectRunState | undefined | null): boolean 
   return state === 'queued' || state === 'running';
 }
 
-/** Share of floors finished in a project run, 0 to 100. Failed floors count as finished. */
-export function runPct(run: ProjectRunStatus | null | undefined): number {
+/**
+ * Progress of a project run, 0 to 100. Failed floors count as finished. While running, a share of the
+ * floor being analysed is added (estimated from when it started), so the bar moves between floors.
+ */
+export function runPct(run: ProjectRunStatus | null | undefined, nowMs: number = Date.now()): number {
   const denom = run?.floorsQueued ?? run?.floorsTotal ?? 0;
   if (!run || !denom) return 0;
   const done = Math.min(denom, (run.floorsDone ?? 0) + (run.floorsFailed ?? 0));
-  return Math.round((done / denom) * 100);
+  if (!isRunActive(run.state)) return Math.round((done / denom) * 100);
+  return projectRunPct(done, denom, run.current?.startedAt, nowMs);
 }
 
 export function runLabel(run: ProjectRunStatus | null | undefined): string {

@@ -187,7 +187,7 @@ export default function BackgroundAnalysisIndicator() {
             Background analyses
           </Typography>
           <Typography sx={{ fontSize: '0.6875rem', color: colors.textMuted }}>
-            Floor runs show an estimate (2–5 minutes each) · project runs show floors finished
+            Progress is an estimate (about 2–5 minutes per floor) and moves as each floor finishes
           </Typography>
         </Box>
 
