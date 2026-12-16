@@ -12,11 +12,10 @@ import { statusConfig } from '@/data/mockData';
 import type { MockTour } from '@/data/mockData';
 import ConfirmDialog from '@shared/components/ConfirmDialog/ConfirmDialog';
 import { useWorkflowStore } from '@store/workflowStore';
-import { useAuthStore, getRoleLandingPath, isAdmin } from '@store/authStore';
+import { useAuthStore, getRoleLandingPath } from '@store/authStore';
 import { can } from '@/utils/permissions';
 import { useFavoriteToursStore, EMPTY_FAVORITES } from '@store/favoriteToursStore';
 import { buildFloorOptions, floorSelectionLabel, floorsWithCaptures, locationFilterMenuPaperSx, locationFilterToolbarSx, type FloorOption } from '@/utils/locationFilters';
-import { tourCaptureOwnership, type TourCaptureOwnership } from '@/utils/tourCaptureOwnership';
 import { resolveTourThumbnailUrl } from '@/utils/captureMedia';
 import { formatTowerLabel } from '@/utils/pinLabels';
 
@@ -61,11 +60,8 @@ function TourCard({
   isFavorite,
   onToggleFavorite,
   onDelete,
-  ownership,
 }: {
   tour: MockTour;
-  /** How many of this tour's photos were really uploaded to this floor (see tourCaptureOwnership). */
-  ownership?: TourCaptureOwnership;
   thumbUrl: string;
   showProjectName?: boolean;
   compact?: boolean;
@@ -187,16 +183,7 @@ function TourCard({
         {!compact && (
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mt: 0.375, color: P.subtle }}>
             <CameraAltRounded sx={{ fontSize: 11 }} />
-            {ownership && ownership.fromOtherFloors > 0 ? (
-              <Typography
-                title={`${ownership.fromOtherFloors} of this tour's ${ownership.total} photos were uploaded under a different floor, so the Capture Gallery files them there. Recapture this floor to replace them.`}
-                sx={{ fontSize: '0.6875rem', color: colors.warning, fontWeight: 600 }}
-              >
-                {ownership.fromThisFloor} of {ownership.total} captures from this floor
-              </Typography>
-            ) : (
-              <Typography sx={{ fontSize: '0.6875rem', color: 'inherit' }}>{tour.captures} captures</Typography>
-            )}
+            <Typography sx={{ fontSize: '0.6875rem', color: 'inherit' }}>{tour.captures} captures</Typography>
           </Box>
         )}
       </Box>
@@ -260,7 +247,6 @@ export default function ToursPage() {
     sessionStorage.setItem(`tours_floorId_${sessionUserKey}`, id);
   };
 
-  const capturesById = useMemo(() => new Map(allCaptures.map(c => [c.id, c])), [allCaptures]);
   const projects = useMemo(() => allProjects.filter(p => !p.archived), [allProjects]);
   const availableTowers = useMemo(() => !projectId || projectId === 'all' ? [] : allTowers.filter(t => t.projectId === projectId).sort((a,b) => a.name.localeCompare(b.name, undefined, {numeric:true})), [allTowers, projectId]);
   const availableFloors = useMemo((): FloorOption[] => {
@@ -680,7 +666,6 @@ export default function ToursPage() {
               key={tour.id}
               tour={tour}
               thumbUrl={resolveTourThumbnailUrl(tour as typeof tour & Record<string, unknown>, allCaptures)}
-              ownership={isAdmin(user) ? tourCaptureOwnership(tour, capturesById) : undefined}
               showProjectName={showProjectName}
               compact={isMobile}
               isFavorite={favoriteIds.has(tour.id)}
