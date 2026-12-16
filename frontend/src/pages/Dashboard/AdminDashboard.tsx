@@ -11,6 +11,7 @@ import { useWorkflowStore } from '@store/workflowStore';
 import { computeDashboardStats } from '@store/workflowSelectors';
 import DashboardHero from '@shared/components/DashboardHero/DashboardHero';
 import { userService } from '@services/userService';
+import CapturedFloorsPanel from './CapturedFloorsPanel';
 
 function StatCard({ label, value, sub, color, icon, to }: { label: string; value: string; sub: string; color: string; icon: React.ReactNode; to?: string }) {
   return (
@@ -94,6 +95,7 @@ export default function AdminDashboard() {
   }, []);
 
   const stats = computeDashboardStats({ projects, towers, floors, flats, rooms, captures, tours, floorPlans, defects, notifications, auditLogs, users: [] });
+  const liveProjectIds = new Set(projects.filter(p => !p.archived).map(p => p.id));
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
 
@@ -150,6 +152,13 @@ export default function AdminDashboard() {
           <StatCard key={s.label} {...s} />
         ))}
       </Box>
+
+      {/* Every tower and floor captured, across all live projects, with photo counts and last visit */}
+      <CapturedFloorsPanel
+        captures={captures.filter(c => liveProjectIds.has(c.projectId))}
+        loading={snapshotLoading}
+        title="Captured projects, towers and floors"
+      />
 
       <Grid container spacing={3}>
         {/* Quick Actions */}
