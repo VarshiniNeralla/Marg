@@ -11,7 +11,7 @@ import { useWorkflowStore } from '@store/workflowStore';
 import DashboardHero from '@shared/components/DashboardHero/DashboardHero';
 import { filterGalleryCaptures } from '@/utils/captureGallery';
 import { filterOwnCaptures, filterOwnTours } from '@/utils/captureOwnership';
-import CapturedFloorsPanel from './CapturedFloorsPanel';
+import { StatTile, StatTileGrid } from './StatTile';
 
 /* ─── palette ────────────────────────────────────────────────────────────── */
 const P = {
@@ -72,7 +72,7 @@ export default function EngineerDashboard() {
   const name     = user?.name?.split(' ')[0] ?? 'Engineer';
 
   return (
-    <Box sx={{ maxWidth: 800, mx: 'auto', pb: 6 }}>
+    <Box sx={{ maxWidth: 960, mx: 'auto', pb: 6 }}>
 
       <DashboardHero
         eyebrow="My Overview"
@@ -85,43 +85,12 @@ export default function EngineerDashboard() {
         accentHover={P.blueHover}
       />
 
-      {/* ════════════════════════════════════════════════════════════════════
-          KPI STRIP: four equal cards, icon and label on one line, number below
-      ════════════════════════════════════════════════════════════════════ */}
-      <Grid container spacing={{ xs: 1.5, sm: 2 }} sx={{ mb: 3 }}>
-        {[
-          { label:'Assigned Projects', value: fmt(myProjects.length),         sub: snapshotLoading ? 'loading…' : 'active sites',       color: P.blue,    bg: 'rgba(37,99,235,0.08)', icon: <FolderOpenRounded /> },
-          { label:'Total Uploads',     value: fmt(ownLiveCaptures.length),    sub: snapshotLoading ? 'loading…' : 'photos, all visits', color: '#0891b2', bg: 'rgba(8,145,178,0.08)', icon: <CloudUploadRounded /> },
-          { label:'Pending Review',    value: fmt(pendingTours.length),       sub: snapshotLoading ? 'loading…' : 'tours to review',    color: '#d97706', bg: 'rgba(217,119,6,0.08)', icon: <HourglassTopRounded /> },
-          { label:'Reviewed',          value: fmt(reviewedTours.length),      sub: snapshotLoading ? 'loading…' : 'tours reviewed',     color: '#16a34a', bg: 'rgba(22,163,74,0.08)', icon: <CheckCircleRounded /> },
-        ].map(({ label, value, sub, color, bg, icon }) => (
-          <Grid key={label} size={{ xs:6, md:3 }} sx={{ display: 'flex' }}>
-            <Box sx={{
-              flex: 1, minWidth: 0,
-              p: { xs: 1.75, sm: 2.25 }, borderRadius: '16px',
-              backgroundColor: P.white,
-              border: `1px solid ${P.border}`,
-              boxShadow: '0 1px 2px rgba(16,24,40,0.04)',
-              transition: T,
-              '&:hover': { boxShadow: '0 4px 14px rgba(16,24,40,0.08)', borderColor: `${color}40` },
-            }}>
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, mb: 1.5 }}>
-                <Box sx={{ width: 32, height: 32, borderRadius: '9px', backgroundColor: bg, color, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, '& svg': { fontSize: 17 } }}>
-                  {icon}
-                </Box>
-                <Typography noWrap sx={{ fontSize: '0.8125rem', fontWeight: 600, color: P.muted }}>{label}</Typography>
-              </Box>
-              <Typography sx={{ fontSize: { xs: '1.625rem', sm: '1.875rem' }, fontWeight: 800, color: P.strong, lineHeight: 1, letterSpacing: '-0.03em', fontVariantNumeric: 'tabular-nums' }}>{value}</Typography>
-              <Typography noWrap sx={{ fontSize: '0.75rem', color: P.subtle, mt: 0.75 }}>{sub}</Typography>
-            </Box>
-          </Grid>
-        ))}
-      </Grid>
-
-      {/* ════════════════════════════════════════════════════════════════════
-          CAPTURED TOWERS AND FLOORS
-      ════════════════════════════════════════════════════════════════════ */}
-      <CapturedFloorsPanel captures={ownLiveCaptures} loading={snapshotLoading} />
+      <StatTileGrid>
+        <StatTile label="Assigned Projects" value={String(fmt(myProjects.length))} sub={snapshotLoading ? 'loading…' : 'active sites'} color={P.blue} icon={<FolderOpenRounded />} />
+        <StatTile label="Total Uploads" value={String(fmt(ownLiveCaptures.length))} sub={snapshotLoading ? 'loading…' : 'photos, all visits'} color="#0891b2" icon={<CloudUploadRounded />} />
+        <StatTile label="Pending Review" value={String(fmt(pendingTours.length))} sub={snapshotLoading ? 'loading…' : 'tours to review'} color="#d97706" icon={<HourglassTopRounded />} />
+        <StatTile label="Reviewed" value={String(fmt(reviewedTours.length))} sub={snapshotLoading ? 'loading…' : 'tours reviewed'} color="#16a34a" icon={<CheckCircleRounded />} />
+      </StatTileGrid>
 
       {/* ════════════════════════════════════════════════════════════════════
           NAV CARDS — all three in one Grid so widths are identical

@@ -11,6 +11,7 @@ import { useWorkflowStore } from '@store/workflowStore';
 import { computeDashboardStats } from '@store/workflowSelectors';
 import DashboardHero from '@shared/components/DashboardHero/DashboardHero';
 import CapturedFloorsPanel from './CapturedFloorsPanel';
+import { StatTile, StatTileGrid } from './StatTile';
 
 const TOURS_PAGE_SIZE = 5;
 
@@ -95,7 +96,7 @@ export default function ManagerDashboard() {
   ];
 
   return (
-    <Box sx={{ maxWidth: 800, mx: 'auto' }}>
+    <Box sx={{ maxWidth: 960, mx: 'auto', pb: 4 }}>
       {apiSnapshotError && (
         <Alert
           severity="error"
@@ -126,35 +127,11 @@ export default function ManagerDashboard() {
         accentHover="#6d28d9"
       />
 
-      {/* KPI row */}
-      <Grid container spacing={2} sx={{ mb: 4 }}>
-        {kpis.map((s) => (
-          <Grid key={s.label} size={{ xs: 6, sm: 6, md: 3 }}>
-            <Box
-              component={Link}
-              to={s.to}
-              sx={{
-                position: 'relative', overflow: 'hidden',
-                p: { xs: 2, sm: 2.25 }, borderRadius: '16px',
-                border: `1px solid ${colors.borderLight}`,
-                backgroundColor: colors.card,
-                textDecoration: 'none', display: 'block',
-                transition: `box-shadow 150ms, transform 150ms`,
-                '&:hover': { transform: 'translateY(-1px)', boxShadow: '0 4px 16px rgba(0,0,0,0.07)' },
-              }}
-            >
-              {/* top accent bar */}
-              <Box sx={{ position: 'absolute', top: 0, left: 0, right: 0, height: 3, borderRadius: '16px 16px 0 0', backgroundColor: s.color, opacity: 0.7 }} />
-              <Box sx={{ width: 36, height: 36, borderRadius: '10px', backgroundColor: s.bg, color: s.color, display: 'flex', alignItems: 'center', justifyContent: 'center', mb: 1.5, '& svg': { fontSize: 18 } }}>
-                {s.icon}
-              </Box>
-              <Typography sx={{ fontSize: '0.8125rem', fontWeight: 500, color: colors.textMuted, mb: 0.375 }}>{s.label}</Typography>
-              <Typography sx={{ fontSize: '1.5rem', fontWeight: 800, color: colors.textStrong, lineHeight: 1, letterSpacing: '-0.03em' }}>{s.value}</Typography>
-              <Typography sx={{ fontSize: '0.75rem', color: colors.textMuted, mt: 0.375 }}>{s.sub}</Typography>
-            </Box>
-          </Grid>
+      <StatTileGrid>
+        {kpis.map(({ bg: _bg, ...k }) => (
+          <StatTile key={k.label} {...k} />
         ))}
-      </Grid>
+      </StatTileGrid>
 
       {/* Every tower and floor captured in the manager's projects, with photo counts and last visit */}
       <CapturedFloorsPanel
