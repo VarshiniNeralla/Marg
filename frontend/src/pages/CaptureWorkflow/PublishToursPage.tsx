@@ -12,6 +12,7 @@ import { useWorkflowStore, formatPublishFloorPlanTourMessage } from '@store/work
 import { getFloorsByTower, resolveFloorPlanForFloor, getCapturePinsForFloor } from '@store/workflowSelectors';
 import { resolveCaptureThumbnailUrl, captureAwaitingPanorama } from '@/utils/captureMedia';
 import { findOwnFloorPlanTour } from '@/utils/captureOwnership';
+import { isFloorPublishedUpToDate } from '@/utils/publishedFloors';
 import type { MockCapture, TourStep } from '@/data/mockData';
 
 const P = {
@@ -109,6 +110,17 @@ export default function PublishToursPage() {
       .sort((a, b) => a.number - b.number),
     [floors, towerId, floorIdsWithUploads],
   );
+
+  // Floors already published as a walkthrough with nothing new uploaded since get a green tick in the floor list.
+  const publishedFloorIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const f of myFloors) {
+      const plan = resolveFloorPlanForFloor(floorPlans, allPins, towerId, f.id);
+      const tour = plan ? findOwnFloorPlanTour(tours, plan.id, user) : undefined;
+      if (isFloorPublishedUpToDate(tour as never, getCapturePinsForFloor(allPins, f.id, plan?.id), liveCaptureIds)) ids.add(f.id);
+    }
+    return ids;
+  }, [myFloors, floorPlans, allPins, towerId, tours, user, liveCaptureIds]);
 
   // Drop stale selections when the filtered lists shrink (e.g. after deletes).
   useEffect(() => {
@@ -298,7 +310,11 @@ export default function PublishToursPage() {
             <option value="">
               {!towerId ? 'Select floor' : myFloors.length ? 'Select floor' : 'No floors with uploads'}
             </option>
-            {myFloors.map(f => <option key={f.id} value={f.id}>{f.label}</option>)}
+            {myFloors.map(f => (
+              <option key={f.id} value={f.id} style={publishedFloorIds.has(f.id) ? { color: '#15803d' } : undefined}>
+                {publishedFloorIds.has(f.id) ? `${f.label}  \u2705` : f.label}
+              </option>
+            ))}
           </Box>
         </Field>
       </Box>

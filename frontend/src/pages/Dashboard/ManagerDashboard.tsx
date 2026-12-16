@@ -10,6 +10,7 @@ import { useAuthStore } from '@store/authStore';
 import { useWorkflowStore } from '@store/workflowStore';
 import { computeDashboardStats } from '@store/workflowSelectors';
 import DashboardHero from '@shared/components/DashboardHero/DashboardHero';
+import CapturedFloorsPanel from './CapturedFloorsPanel';
 
 const TOURS_PAGE_SIZE = 5;
 
@@ -154,6 +155,13 @@ export default function ManagerDashboard() {
           </Grid>
         ))}
       </Grid>
+
+      {/* Every tower and floor captured in the manager's projects, with photo counts and last visit */}
+      <CapturedFloorsPanel
+        captures={captures.filter(c => liveProjectIds.has(c.projectId))}
+        loading={snapshotLoading}
+        title="Captured projects, towers and floors"
+      />
 
       <Grid container spacing={3}>
         {/* Published Tours — full width, top priority */}
