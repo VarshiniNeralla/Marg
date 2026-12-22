@@ -65,6 +65,16 @@ from app.services.construction_progress_providers.precedence import (
     apply_precedence,
 )
 from app.services.construction_progress_providers.activity_rules import RULES, render_rule_block
+from app.services.construction_progress_providers.door_frame_verifier import (
+    DOOR_FRAMES_ID,
+    VERIFIER_PROMPT as DOOR_FRAME_PROMPT,
+    apply_door_frame_verdict,
+    view_confirms_door_frame,
+    view_shows_bare_door,
+)
+from app.services.construction_progress_providers.door_frame_verifier import (
+    MAX_VIEWS_VERIFIED as MAX_DOOR_VIEWS_VERIFIED,
+)
 from app.services.construction_progress_providers.window_verifier import (
     MAX_VIEWS_VERIFIED,
     VERIFIER_PROMPT,
@@ -1464,7 +1474,72 @@ class VllmConstructionProgressProvider(ConstructionProgressProvider):
         win = parsed.get(WINDOWS_ID)
         if win is not None and (win.get("completion_pct") or 0) > 0:
             parsed[WINDOWS_ID] = await self._verify_windows(capture, win, views)
+        door = parsed.get(DOOR_FRAMES_ID)
+        if door is not None and (door.get("completion_pct") or 0) > 0:
+            parsed[DOOR_FRAMES_ID] = await self._verify_door_frames(capture, door, views)
         return parsed
+
+    async def _classify_views(
+        self,
+        capture: CaptureRef,
+        views: list[tuple[ViewSpec, bytes]],
+        entry: dict[str, Any],
+        *,
+        prompt: str,
+        max_views: int,
+        label: str,
+    ) -> list[tuple[str, dict[str, Any] | None]]:
+        """Ask the forced-choice question about each cited view on its own (the group's views if none cited).
+        Returns (view name, model JSON), or (view name, None) when that call failed."""
+        by_name = {spec.name: b for spec, b in views}
+        cited = [v for v in (entry.get("views") or []) if v in by_name]
+        names = (cited or [spec.name for spec, _ in views])[:max_views]
+
+        async def _one(name: str) -> tuple[str, dict[str, Any] | None]:
+            b64 = base64.b64encode(by_name[name]).decode("ascii")
+            payload: dict[str, Any] = {
+                "model": self._model,
+                "messages": [{
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
+                    ],
+                }],
+                "temperature": 0,
+                "max_tokens": 800,
+                "response_format": {"type": "json_object"},
+            }
+            try:
+                raw = await self._chat_completion(
+                    payload,
+                    log_label=f"construction-progress capture={capture.capture_id} {label}-check={name}",
+                )
+            except Exception as exc:
+                logger.warning(
+                    "[construction-progress] {} check failed capture={} view={}: {}",
+                    label, capture.capture_id, name, exc,
+                )
+                return name, None
+            return name, raw if isinstance(raw, dict) else {}
+
+        return list(await asyncio.gather(*[_one(n) for n in names]))
+
+    async def _verify_door_frames(
+        self,
+        capture: CaptureRef,
+        entry: dict[str, Any],
+        views: list[tuple[ViewSpec, bytes]],
+    ) -> dict[str, Any]:
+        """Re-check the views behind an Internal Door Frames reading; keep only doorways with a fitted frame."""
+        results = await self._classify_views(
+            capture, views, entry, prompt=DOOR_FRAME_PROMPT, max_views=MAX_DOOR_VIEWS_VERIFIED, label="door-frame",
+        )
+        if all(raw is None for _, raw in results):
+            return apply_door_frame_verdict(entry, [], bare_seen=False, verified=False)
+        confirmed = [n for n, raw in results if raw is not None and view_confirms_door_frame(raw)]
+        bare = any(raw is not None and view_shows_bare_door(raw) for _, raw in results)
+        return apply_door_frame_verdict(entry, confirmed, bare_seen=bare, verified=True)
 
     async def _verify_windows(
         self,
@@ -1473,42 +1548,12 @@ class VllmConstructionProgressProvider(ConstructionProgressProvider):
         views: list[tuple[ViewSpec, bytes]],
     ) -> dict[str, Any]:
         """Re-check the views behind a Windows reading one by one; keep only glazed, framed windows."""
-        by_name = {spec.name: b for spec, b in views}
-        cited = [v for v in (entry.get("views") or []) if v in by_name]
-        names = (cited or [spec.name for spec, _ in views])[:MAX_VIEWS_VERIFIED]
-
-        async def _one(name: str) -> tuple[str, bool | None]:
-            b64 = base64.b64encode(by_name[name]).decode("ascii")
-            payload: dict[str, Any] = {
-                "model": self._model,
-                "messages": [{
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": VERIFIER_PROMPT},
-                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
-                    ],
-                }],
-                "temperature": 0,
-                "max_tokens": 700,
-                "response_format": {"type": "json_object"},
-            }
-            try:
-                raw = await self._chat_completion(
-                    payload,
-                    log_label=f"construction-progress capture={capture.capture_id} window-check={name}",
-                )
-            except Exception as exc:
-                logger.warning(
-                    "[construction-progress] window check failed capture={} view={}: {}",
-                    capture.capture_id, name, exc,
-                )
-                return name, None
-            return name, view_confirms_window(raw)
-
-        results = await asyncio.gather(*[_one(n) for n in names])
-        if all(ok is None for _, ok in results):
+        results = await self._classify_views(
+            capture, views, entry, prompt=VERIFIER_PROMPT, max_views=MAX_VIEWS_VERIFIED, label="window",
+        )
+        if all(raw is None for _, raw in results):
             return apply_window_verdict(entry, [], verified=False)
-        confirmed = [n for n, ok in results if ok]
+        confirmed = [n for n, raw in results if raw is not None and view_confirms_window(raw)]
         return apply_window_verdict(entry, confirmed, verified=True)
 
     def _headers(self) -> dict[str, str]:
