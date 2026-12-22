@@ -5,9 +5,9 @@ import { DEFAULT_PANO_ORIENTATION } from '@/utils/panoramaSource';
 
 vi.mock('@mui/icons-material', () => ({ ViewInArRounded: () => null }));
 // The real viewer needs a browser (WebGL). The stub records what the tile hands it.
-vi.mock('./EvidencePanoramaCard', () => ({
-  PanoramaView: (p: { mounted: boolean; poster?: string | null }) => (
-    <div data-testid="live-viewer-stub" data-mounted={String(p.mounted)} data-poster={p.poster ?? ''} />
+vi.mock('./PanoramaView', () => ({
+  PanoramaView: (p: { mounted: boolean; poster?: string | null; showHint?: boolean }) => (
+    <div data-testid="live-viewer-stub" data-mounted={String(p.mounted)} data-poster={p.poster ?? ''} data-hint={String(!!p.showHint)} />
   ),
 }));
 
@@ -46,6 +46,13 @@ describe('PanoramaTile', () => {
     expect(html).toContain('data-mounted="true"');
     expect(html).toContain('data-poster="https://media.test/thumb.jpg"');
     expect(html).not.toContain('capture-panorama-poster');
+  });
+
+  it('passes the drag hint through when asked (evidence cards keep it, gallery cards do not)', () => {
+    const on = visible(renderToString(<PanoramaTile source={source} thumb={null} near label="x" defaultLive showHint />));
+    const off = visible(renderToString(<PanoramaTile source={source} thumb={null} near label="x" defaultLive />));
+    expect(on).toContain('data-hint="true"');
+    expect(off).toContain('data-hint="false"');
   });
 
   it('lets the live viewer unmount when the card is off screen (mounted follows near)', () => {

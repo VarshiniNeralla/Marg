@@ -52,6 +52,8 @@ export interface PanoramaSource {
   /** True when this is the stitched equirectangular file (certainly a 360). False = the raw upload, which may be a plain photo. */
   stitched: boolean;
   orientation: PanoOrientation;
+  /** Small preview picture of the same capture (about 30 KB), or null. Cards show this and open the 360 view on a click. */
+  thumbnail?: string | null;
 }
 
 /** Zoom level for Photo Sphere Viewer from a horizontal field of view (minFov 30, maxFov 90). */
@@ -65,7 +67,7 @@ export function zoomFromHfov(hfov: number, minFov = 30, maxFov = 90): number {
  * tour viewer, so a drag in the evidence view looks the same as in the tour.
  */
 export function panoramaSourceOf(cap: RawCapture | null | undefined): PanoramaSource {
-  if (!cap) return { url: null, stitched: false, orientation: DEFAULT_PANO_ORIENTATION };
+  if (!cap) return { url: null, stitched: false, orientation: DEFAULT_PANO_ORIENTATION, thumbnail: null };
   const first = cap.mediaAssets?.[0];
   const stitchedRaw =
     first?.processed_panorama_url
@@ -80,6 +82,7 @@ export function panoramaSourceOf(cap: RawCapture | null | undefined): PanoramaSo
   return {
     url,
     stitched: !!stitchedUrl,
+    thumbnail: thumbnailOf(cap),
     orientation: g
       ? {
         poseHeadingDegrees: g.poseHeadingDegrees ?? 0,

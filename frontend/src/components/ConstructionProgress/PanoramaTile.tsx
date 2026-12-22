@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Box } from '@mui/material';
 import { ViewInArRounded } from '@mui/icons-material';
 import type { PanoramaSource } from '@/utils/panoramaSource';
-import { PanoramaView } from './EvidencePanoramaCard';
+import { PanoramaView } from './PanoramaView';
 
 /**
  * A capture's 360 picture inside a card. It shows the small preview picture and nothing heavy: the full panorama and
@@ -13,12 +13,12 @@ import { PanoramaView } from './EvidencePanoramaCard';
  * shows again, and the viewer comes back by itself when the card returns).
  */
 export default function PanoramaTile({
-  source, thumb, near, label, defaultLive = false,
-}: { source: PanoramaSource; thumb: string | null; near: boolean; label: string; defaultLive?: boolean }) {
+  source, thumb, near, label, defaultLive = false, showHint = false,
+}: { source: PanoramaSource; thumb: string | null; near: boolean; label: string; defaultLive?: boolean; showHint?: boolean }) {
   const [live, setLive] = useState(defaultLive);
 
   if (live) {
-    return <PanoramaView source={source} mounted={near} showHint={false} poster={thumb} />;
+    return <PanoramaView source={source} mounted={near} showHint={showHint} poster={thumb} />;
   }
 
   return (
