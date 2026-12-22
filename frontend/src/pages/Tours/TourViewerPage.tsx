@@ -509,6 +509,8 @@ function zoomLvlFromHfov(hfov: number, minFov = 30, maxFov = 90): number {
 
 interface PanoramaViewerProps {
   panoramaUrl: string;
+  /** Small preview of this same photo, shown behind the spinner while the full image loads. */
+  posterUrl?: string | null;
   tourId: string;
   autoRotate: boolean;
   onAutoRotateChange: (v: boolean) => void;
@@ -608,7 +610,7 @@ function classifyProjection(img: HTMLImageElement): Projection {
   }
 }
 
-function PanoramaViewer({ panoramaUrl, autoRotate, hotspots, onHotspotClick, panoOrientation = DEFAULT_GPANO_ORIENTATION, onViewerChange, onProjectionChange, renderOverlay }: PanoramaViewerProps) {
+function PanoramaViewer({ panoramaUrl, posterUrl = null, autoRotate, hotspots, onHotspotClick, panoOrientation = DEFAULT_GPANO_ORIENTATION, onViewerChange, onProjectionChange, renderOverlay }: PanoramaViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [overlayViewer, setOverlayViewer] = useState<import('@photo-sphere-viewer/core').Viewer | null>(null);
   const onViewerChangeRef = useRef(onViewerChange);
@@ -637,6 +639,8 @@ function PanoramaViewer({ panoramaUrl, autoRotate, hotspots, onHotspotClick, pan
     let cancelled = false;
     setProjection(null);
     setError(false);
+    // A new image starts a new wait: show the spinner from the first moment, not only once the probe is done.
+    setLoading(true);
     // Start fetching the sphere-viewer code NOW, in parallel with the image probe. It used to start only after
     // the whole panorama had downloaded, so the two waits added up. A failed prefetch is harmless: initViewer
     // imports the same modules again and surfaces any real error itself.
@@ -659,7 +663,10 @@ function PanoramaViewer({ panoramaUrl, autoRotate, hotspots, onHotspotClick, pan
 
   useEffect(() => {
     // Only mount the sphere viewer for genuine 360 panoramas.
-    if (!is360 || projection === null) { setLoading(false); return; }
+    // Still probing the image: keep the spinner on. (It used to be switched off here, which left a blank screen
+    // for the whole download and showed the spinner only afterwards.)
+    if (projection === null) return;
+    if (!is360) { setLoading(false); return; }
     if (!containerRef.current) return;
     let destroyed = false;
 
@@ -880,8 +887,15 @@ function PanoramaViewer({ panoramaUrl, autoRotate, hotspots, onHotspotClick, pan
   return (
     <>
       <Box ref={containerRef} sx={{ position: 'absolute', inset: 0 }} />
+      {loading && posterUrl && (
+        <Box
+          component="img" src={posterUrl} alt="" draggable={false} data-testid="tour-panorama-poster"
+          onError={(e: React.SyntheticEvent<HTMLImageElement>) => { e.currentTarget.style.display = 'none'; }}
+          sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', zIndex: 1, pointerEvents: 'none' }}
+        />
+      )}
       {loading && (
-        <Box sx={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(15,23,42,0.7)', zIndex: 2 }}>
+        <Box sx={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: posterUrl ? 'rgba(15,23,42,0.28)' : 'rgba(15,23,42,0.7)', zIndex: 2 }}>
           <CircularProgress size={36} sx={{ color: '#fff' }} />
         </Box>
       )}
@@ -1689,6 +1703,12 @@ export default function TourViewerPage() {
       {shownPanoramaUrl ? (
         <PanoramaViewer
           panoramaUrl={shownPanoramaUrl}
+          posterUrl={
+            // Only when the photo on screen is this stop's own latest picture, so the preview never shows a different visit.
+            currentStep?.panoramaUrl && (mediaKey(currentStep.panoramaUrl) ?? currentStep.panoramaUrl) === (mediaKey(shownPanoramaUrl) ?? shownPanoramaUrl)
+              ? resolveMediaUrl(currentStep.thumbnailUrl)
+              : null
+          }
           tourId={tourId ?? ''}
           autoRotate={autoRotate}
           onAutoRotateChange={setAutoRotate}

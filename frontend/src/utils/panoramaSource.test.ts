@@ -4,7 +4,7 @@ vi.mock('@/config/env', () => ({
   resolveMediaUrl: (u: string | null | undefined) => (u ? `https://media.test/${u}` : null),
 }));
 
-import { DEFAULT_PANO_ORIENTATION, captureTime, panoramaSourceOf, zoomFromHfov } from './panoramaSource';
+import { DEFAULT_PANO_ORIENTATION, captureTime, panoramaSourceOf, thumbnailOf, zoomFromHfov } from './panoramaSource';
 
 describe('panoramaSourceOf', () => {
   it('prefers the stitched panorama over the raw upload', () => {
@@ -57,5 +57,25 @@ describe('captureTime', () => {
     expect(captureTime({ id: '1', capturedAt: 'a', createdAt: 'b' })).toBe('a');
     expect(captureTime({ id: '1', created_at: 'c' })).toBe('c');
     expect(captureTime(null)).toBeNull();
+  });
+});
+
+describe('thumbnailOf', () => {
+  it('prefers the first media asset thumbnail, in any of its spellings', () => {
+    expect(thumbnailOf({ id: '1', mediaAssets: [{ thumbnail_url: 'a.jpg' }], thumbnailUrl: 'z.jpg' })).toBe('https://media.test/a.jpg');
+    expect(thumbnailOf({ id: '1', mediaAssets: [{ thumbnailUrl: 'b.jpg' }] })).toBe('https://media.test/b.jpg');
+    expect(thumbnailOf({ id: '1', mediaAssets: [{ preview_url: 'c.jpg' }] })).toBe('https://media.test/c.jpg');
+  });
+
+  it('falls back to the capture own thumbnail or preview', () => {
+    expect(thumbnailOf({ id: '1', thumbnailUrl: 'd.jpg' })).toBe('https://media.test/d.jpg');
+    expect(thumbnailOf({ id: '1', previewUrl: 'e.jpg' })).toBe('https://media.test/e.jpg');
+  });
+
+  it('is null when there is no preview, and never returns the big panorama instead', () => {
+    expect(thumbnailOf({ id: '1', processedPanoramaUrl: 'big.jpg', mediaAssets: [{ processed_panorama_url: 'big.jpg' }] })).toBeNull();
+    expect(thumbnailOf({ id: '1', thumbnailUrl: '' })).toBeNull();
+    expect(thumbnailOf(null)).toBeNull();
+    expect(thumbnailOf(undefined)).toBeNull();
   });
 });

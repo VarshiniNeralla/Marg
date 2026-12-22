@@ -10,8 +10,9 @@ import { useAuthStore, getRoleLandingPath } from '@store/authStore';
 import { can } from '@/utils/permissions';
 import ConfirmDialog from '@shared/components/ConfirmDialog/ConfirmDialog';
 import { buildFloorOptions, floorSelectionLabel, floorsWithCaptures, locationFilterMenuPaperSx, locationFilterToolbarSx, type FloorOption } from '@/utils/locationFilters';
-import { panoramaSourceOf, type RawCapture } from '@/utils/panoramaSource';
-import { PanoramaView, useNearViewport } from '@/components/ConstructionProgress/EvidencePanoramaCard';
+import { panoramaSourceOf, thumbnailOf, type RawCapture } from '@/utils/panoramaSource';
+import { useNearViewport } from '@/components/ConstructionProgress/EvidencePanoramaCard';
+import PanoramaTile from '@/components/ConstructionProgress/PanoramaTile';
 import { paginateGroups } from '@/utils/paginateGroups';
 import { formatPinLocationLabel, formatTowerLabel, enrichCaptureLocation } from '@/utils/pinLabels';
 import {
@@ -41,6 +42,9 @@ function CaptureCard({ capture, hasTour, onDelete, showProjectName, compact }: {
   const dot = STATUS_DOT[capture.status] ?? colors.textSubdued;
   // The 360 image itself, so the card can be dragged to look around (same viewer as Evidence images).
   const source = useMemo(() => panoramaSourceOf(capture as unknown as RawCapture), [capture]);
+  // The card shows the small preview picture. The big panorama and its live viewer are only fetched after a click,
+  // so a page of cards no longer downloads dozens of megabytes or opens a dozen WebGL views at once.
+  const thumb = useMemo(() => thumbnailOf(capture as unknown as RawCapture), [capture]);
   const hostRef = useRef<HTMLDivElement>(null);
   const near = useNearViewport(hostRef);
   const projectShort = capture.projectName.replace(/^My Home\s+/i, '');
@@ -79,7 +83,7 @@ function CaptureCard({ capture, hasTour, onDelete, showProjectName, compact }: {
         }}
       >
         {source.url ? (
-          <PanoramaView source={source} mounted={near} showHint={false} />
+          <PanoramaTile source={source} thumb={thumb} near={near} label={displayName} />
         ) : (
           // No image yet: still stitching.
           <Box sx={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 0.75 }}>

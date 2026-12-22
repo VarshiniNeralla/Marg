@@ -24,6 +24,9 @@ type MediaAsset = {
   secure_url?: string;
   processed_panorama_url?: string | null;
   processedPanoramaUrl?: string | null;
+  thumbnail_url?: string | null;
+  thumbnailUrl?: string | null;
+  preview_url?: string | null;
   stitch?: { gpano?: Partial<PanoOrientation> } | null;
 };
 
@@ -37,6 +40,7 @@ export interface RawCapture {
   original_url?: string | null;
   originalFileUrl?: string | null;
   thumbnailUrl?: string | null;
+  previewUrl?: string | null;
   capturedAt?: string | null;
   createdAt?: string | null;
   created_at?: string | null;
@@ -87,6 +91,17 @@ export function panoramaSourceOf(cap: RawCapture | null | undefined): PanoramaSo
       }
       : DEFAULT_PANO_ORIENTATION,
   };
+}
+
+/**
+ * The small preview picture of a capture (about 30 KB), or null when it has none. Cards show this instead of the
+ * multi-megabyte panorama, and open the live 360 view only on a click.
+ */
+export function thumbnailOf(cap: RawCapture | null | undefined): string | null {
+  if (!cap) return null;
+  const first = cap.mediaAssets?.[0];
+  const raw = first?.thumbnail_url ?? first?.thumbnailUrl ?? first?.preview_url ?? cap.thumbnailUrl ?? cap.previewUrl ?? null;
+  return resolveMediaUrl(raw || undefined) ?? null;
 }
 
 export function captureTime(cap: RawCapture | null | undefined): string | null {
