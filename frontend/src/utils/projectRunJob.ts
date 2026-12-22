@@ -7,6 +7,7 @@ const STATUS: Record<string, AnalyzeJobStatus> = {
   completed: 'completed',
   partial: 'completed', // finished, with some floors failed: still ready to open
   failed: 'failed',
+  cancelled: 'failed', // stopped by a user; the server leaves these out of the indicator list
 };
 
 /** Where a project run's result is shown. */

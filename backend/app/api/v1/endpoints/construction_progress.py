@@ -338,6 +338,42 @@ async def list_background_project_analyses(ctx: CallerContext, db: DB, _manager_
     return success_response(data=jobs)
 
 
+@router.post(
+    "/projects/{project_id}/analyze/cancel",
+    summary="Stop the running whole-project analysis",
+)
+async def cancel_project_analysis(
+    project_id: str, ctx: CallerContext, db: DB, _manager_or_admin: ManagerOrAdminUser,
+):
+    """Stops the run now: the AI calls for the floor in progress are cancelled. Floors that already finished
+    keep their results. Same access as starting a run (manager or admin on that project)."""
+    from app.services.construction_progress_project_job_service import ConstructionProgressProjectJobService
+
+    await _assert_project_access(ctx, db, project_id)
+    job = await ConstructionProgressProjectJobService(db).cancel(
+        org_id=ctx.org_id, project_id=project_id, cancelled_by=ctx.user_id,
+    )
+    return success_response(data=job, message="Analysis stopped")
+
+
+@router.post(
+    "/floors/{floor_id}/analyze/jobs/{job_id}/cancel",
+    summary="Stop a running floor analysis",
+)
+async def cancel_floor_analysis(
+    floor_id: str, job_id: str, ctx: CallerContext, db: DB, _manager_or_admin: ManagerOrAdminUser,
+):
+    from app.services.construction_progress_analyze_job_service import ConstructionProgressAnalyzeJobService
+
+    await _assert_floor_access(ctx, db, ConstructionProgressService(db), floor_id)
+    job = await ConstructionProgressAnalyzeJobService(db).cancel_job(
+        org_id=ctx.org_id, floor_id=floor_id, job_id=job_id,
+    )
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="That analysis is not running")
+    return success_response(data=job, message="Analysis stopped")
+
+
 @router.get(
     "/projects/{project_id}/analyze/status",
     summary="Status of the running (else latest) whole-project analysis",

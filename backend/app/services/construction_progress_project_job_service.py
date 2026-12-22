@@ -38,6 +38,7 @@ STATE_RUNNING = "running"
 STATE_COMPLETED = "completed"
 STATE_FAILED = "failed"
 STATE_PARTIAL = "partial"
+STATE_CANCELLED = "cancelled"  # stopped by a user; floors finished before the stop keep their snapshots
 
 _ACTIVE_STATES = (STATE_QUEUED, STATE_RUNNING)
 _STALE_AFTER = timedelta(minutes=45)
@@ -86,6 +87,62 @@ class ConstructionProgressProjectJobService:
         self._db = db
         self._projects = ConstructionProgressProjectService(db)
         self._floor_jobs = ConstructionProgressAnalyzeJobService(db)
+
+    # ── Stop ──────────────────────────────────────────────────────────────
+
+    async def cancel(
+        self, *, org_id: str, project_id: str, cancelled_by: str | None, job_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Stop the project's running (or queued) analysis.
+
+        The run task is cancelled, which also cancels the floor analysis it is awaiting, so the model calls
+        stop. Floors that already finished keep their snapshots. If this process is not the one running the
+        job (e.g. after a restart handed it elsewhere) the job is marked cancelled and its loop stops at the
+        next floor boundary.
+        """
+        query: dict[str, Any] = {"orgId": org_id, "projectId": project_id, "state": {"$in": list(_ACTIVE_STATES)}}
+        if job_id:
+            query["_id"] = job_id
+        doc = await self._db[COLLECTION_PROJECT_JOBS].find_one(query, sort=[("createdAt", -1)])
+        if not doc:
+            raise AppException(
+                status_code=409,
+                error_code="NO_ANALYSIS_RUNNING",
+                message="There is no running analysis to stop for this project",
+            )
+        jid = str(doc["_id"])
+        now = _utcnow()
+        await self._db[COLLECTION_PROJECT_JOBS].update_one(
+            {"_id": jid, "state": {"$in": list(_ACTIVE_STATES)}},
+            {"$set": {"cancelRequested": True, "cancelledBy": cancelled_by, "updatedAt": now}},
+        )
+        task = ConstructionProgressProjectJobService._job_tasks.get(jid)
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await asyncio.wait_for(asyncio.shield(task), timeout=10)
+            except (asyncio.CancelledError, asyncio.TimeoutError):
+                pass
+            except Exception:
+                pass
+        # Not running here (or still winding down): make sure the record says stopped.
+        await self._mark_cancelled(jid)
+        logger.info("[cp-project-job] cancelled job={} by={}", jid, cancelled_by)
+        latest = await self._db[COLLECTION_PROJECT_JOBS].find_one({"_id": jid})
+        return serialize_project_job(latest or doc)
+
+    async def _mark_cancelled(self, job_id: str) -> None:
+        now = _utcnow()
+        await self._db[COLLECTION_PROJECT_JOBS].update_one(
+            {"_id": job_id, "state": {"$in": list(_ACTIVE_STATES)}},
+            {"$set": {"state": STATE_CANCELLED, "finishedAt": now, "updatedAt": now, "current": None}},
+        )
+
+    async def _is_cancel_requested(self, job_id: str) -> bool:
+        doc = await self._db[COLLECTION_PROJECT_JOBS].find_one(
+            {"_id": job_id}, {"cancelRequested": 1, "state": 1},
+        )
+        return bool(doc and (doc.get("cancelRequested") or doc.get("state") == STATE_CANCELLED))
 
     # ── Start / read ──────────────────────────────────────────────────────
 
@@ -215,7 +272,7 @@ class ConstructionProgressProjectJobService:
                 "orgId": org_id,
                 "$or": [
                     {"state": {"$in": list(_ACTIVE_STATES)}},
-                    {"finishedAt": {"$gte": cutoff}},
+                    {"finishedAt": {"$gte": cutoff}, "state": {"$ne": STATE_CANCELLED}},
                 ],
             }
         ).sort("createdAt", -1).to_list(length=limit)
@@ -242,11 +299,14 @@ class ConstructionProgressProjectJobService:
     # ── Running ───────────────────────────────────────────────────────────
 
     _tasks: set = set()
+    _job_tasks: dict[str, "asyncio.Task[None]"] = {}
 
     def _dispatch(self, job_id: str) -> None:
         task = asyncio.create_task(self.run_job(job_id))
         ConstructionProgressProjectJobService._tasks.add(task)
+        ConstructionProgressProjectJobService._job_tasks[job_id] = task
         task.add_done_callback(ConstructionProgressProjectJobService._tasks.discard)
+        task.add_done_callback(lambda _t, _id=job_id: ConstructionProgressProjectJobService._job_tasks.pop(_id, None))
 
     async def run_job(self, job_id: str) -> None:
         now = _utcnow()
@@ -273,6 +333,10 @@ class ConstructionProgressProjectJobService:
         try:
             await self._run_floors(claimed)
             await self._finish(job_id)
+        except asyncio.CancelledError:
+            # A user stopped the run. Record it, then let the cancellation continue; no notification.
+            await self._mark_cancelled(job_id)
+            raise
         except Exception as exc:  # the loop itself broke (not one floor): fail the job
             logger.exception("[cp-project-job] crashed job={}", job_id)
             await self._db[COLLECTION_PROJECT_JOBS].update_one(
@@ -298,6 +362,8 @@ class ConstructionProgressProjectJobService:
             floor_id = entry["floorId"]
             if floor_id in finished:  # resumed after a restart
                 continue
+            if await self._is_cancel_requested(job_id):
+                return
             await self._db[COLLECTION_PROJECT_JOBS].update_one(
                 {"_id": job_id},
                 {"$set": {
@@ -360,12 +426,15 @@ class ConstructionProgressProjectJobService:
 
     async def _finish(self, job_id: str) -> None:
         doc = await self._db[COLLECTION_PROJECT_JOBS].find_one({"_id": job_id}) or {}
+        if doc.get("cancelRequested") or doc.get("state") == STATE_CANCELLED:
+            await self._mark_cancelled(job_id)  # stopped at a floor boundary: never report it as finished
+            return
         done = int(doc.get("floorsDone") or 0)
         failed = int(doc.get("floorsFailed") or 0)
         state = STATE_COMPLETED if failed == 0 else STATE_FAILED if done == 0 else STATE_PARTIAL
         now = _utcnow()
         await self._db[COLLECTION_PROJECT_JOBS].update_one(
-            {"_id": job_id},
+            {"_id": job_id, "state": {"$in": list(_ACTIVE_STATES)}},
             {"$set": {"state": state, "finishedAt": now, "updatedAt": now, "heartbeatAt": now, "current": None}},
         )
         logger.info("[cp-project-job] finished job={} state={} done={} failed={}", job_id, state, done, failed)

@@ -238,6 +238,7 @@ function runLabelText(run: ProjectRunStatus | null | undefined): string {
     case 'completed': return `All ${total} floors analysed`;
     case 'partial': return `${run.floorsDone} floors analysed, ${run.floorsFailed} failed`;
     case 'failed': return 'The analysis failed';
+    case 'cancelled': return `Stopped after ${run.floorsDone} of ${total} floors`;
     default: return '';
   }
 }

@@ -39,6 +39,7 @@ JOB_STATUS_COMPLETED = "completed"
 JOB_STATUS_FAILED = "failed"
 
 _ACTIVE_STATUSES = (JOB_STATUS_PENDING, JOB_STATUS_PROCESSING)
+STOPPED_BY_USER = "Stopped by user"
 # Hung worker / killed process — free the floor so a new analyze can start.
 _STALE_AFTER = timedelta(minutes=45)
 
@@ -178,6 +179,7 @@ class ConstructionProgressAnalyzeJobService:
             {
                 "orgId": org_id,
                 "runInBackground": True,
+                "cancelled": {"$ne": True},
                 "$or": [
                     {"status": {"$in": list(_ACTIVE_STATUSES)}},
                     {"completedAt": {"$gte": cutoff}},
@@ -291,8 +293,34 @@ class ConstructionProgressAnalyzeJobService:
         already claimed by another runner)."""
         await self._run_job(job_id)
 
+    _job_tasks: dict[str, "asyncio.Task[None]"] = {}
+
     def _dispatch(self, job_id: str) -> None:
-        asyncio.create_task(self._run_job(job_id))
+        task = asyncio.create_task(self._run_job(job_id))
+        ConstructionProgressAnalyzeJobService._job_tasks[job_id] = task
+        task.add_done_callback(
+            lambda _t, _id=job_id: ConstructionProgressAnalyzeJobService._job_tasks.pop(_id, None)
+        )
+
+    async def cancel_job(self, *, org_id: str, floor_id: str, job_id: str) -> Optional[dict[str, Any]]:
+        """Stop a running floor analysis: cancels the task (so the model calls stop) and records it as
+        stopped. Returns None if the job is not active (already finished or never existed)."""
+        doc = await self._db[COLLECTION_JOBS].find_one(
+            {"_id": job_id, "orgId": org_id, "floorId": floor_id, "status": {"$in": list(_ACTIVE_STATUSES)}}
+        )
+        if not doc:
+            return None
+        task = ConstructionProgressAnalyzeJobService._job_tasks.get(job_id)
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await asyncio.wait_for(asyncio.shield(task), timeout=10)
+            except (asyncio.CancelledError, asyncio.TimeoutError, Exception):  # a cancelled task re-raises; a timeout moves on
+                pass
+        await self._mark_failed(job_id, STOPPED_BY_USER, cancelled=True)
+        logger.info("[cp-analyze-job] cancelled job={} floor={}", job_id, floor_id)
+        latest = await self._db[COLLECTION_JOBS].find_one({"_id": job_id})
+        return _serialize_job(latest or doc)
 
     async def _run_job(self, job_id: str) -> None:
         claimed = await self._db[COLLECTION_JOBS].find_one_and_update(
@@ -358,6 +386,9 @@ class ConstructionProgressAnalyzeJobService:
                 job_id, floor_id, snapshot_id,
             )
             await self._notify_if_requested(job_id)
+        except asyncio.CancelledError:
+            await self._mark_failed(job_id, STOPPED_BY_USER, cancelled=True)
+            raise
         except Exception as exc:
             logger.exception("[cp-analyze-job] failed job={} floor={}", job_id, floor_id)
             await self._mark_failed(job_id, str(exc)[:500])
@@ -451,20 +482,21 @@ class ConstructionProgressAnalyzeJobService:
             pass
         return "the selected floor"
 
-    async def _mark_failed(self, job_id: str, error: str) -> None:
+    async def _mark_failed(self, job_id: str, error: str, *, cancelled: bool = False) -> None:
         now = _utcnow()
+        fields: dict[str, Any] = {
+            "status": JOB_STATUS_FAILED,
+            "error": error,
+            "completedAt": now,
+            "updatedAt": now,
+            "heartbeatAt": now,
+        }
+        if cancelled:
+            fields["cancelled"] = True  # a user stop: kept out of the "finished" list, never notified
         try:
             await self._db[COLLECTION_JOBS].update_one(
-                {"_id": job_id},
-                {
-                    "$set": {
-                        "status": JOB_STATUS_FAILED,
-                        "error": error,
-                        "completedAt": now,
-                        "updatedAt": now,
-                        "heartbeatAt": now,
-                    }
-                },
+                {"_id": job_id, **({"status": {"$in": list(_ACTIVE_STATUSES)}} if cancelled else {})},
+                {"$set": fields},
             )
         except Exception as exc:
             logger.warning("[cp-analyze-job] could not mark job={} failed: {!r}", job_id, exc)

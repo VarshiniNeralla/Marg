@@ -6,7 +6,7 @@ import type { BackgroundAnalysisJob } from '@/services/constructionProgressServi
 // The full icon barrel takes minutes to load under Vitest, and icons are irrelevant to what is asserted here.
 vi.mock('@mui/icons-material', () => {
   const Icon = () => null;
-  return { CheckCircleRounded: Icon, CloseRounded: Icon, ErrorOutlineRounded: Icon, OpenInNewRounded: Icon };
+  return { CheckCircleRounded: Icon, CloseRounded: Icon, ErrorOutlineRounded: Icon, OpenInNewRounded: Icon, StopCircleRounded: Icon };
 });
 
 // Node's experimental global localStorage has no setItem, and the persisted auth store grabs it when its
