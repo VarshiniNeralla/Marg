@@ -931,7 +931,9 @@ PROOF_INDICATORS: dict[str, tuple[str, ...]] = {
     "flat.toilet_utility_balcony_flooring_14": ("tile", "blue protective sheet", "blue sheet", "protective sheet", "grout", "joint", "spacer", "adhesive", "bedding", "slope"),
     "flat.toilet_utility_dado_15": ("tile", "joint", "spacer", "adhesive", "dado", "grout"),
     "flat.vitrified_flooring_16": ("tile", "vitrified", "blue protective sheet", "blue sheet", "protective sheet", "grout", "porcelain", "joint", "spacer", "skirting", "threshold", "bedding", "alignment"),
-    "flat.internal_door_frames_18": ("frame", "jamb", "shim", "wedge", "holdfast", "head", "anchor", "grout", "rebate", "foam", "plug", "prop", "wpc", "lintel"),
+    # Only words that name the frame itself. Generic words (head, grout, foam, plug, prop, anchor, lintel) are also true of a bare
+    # doorway, so they no longer prove a frame on their own.
+    "flat.internal_door_frames_18": ("frame", "jamb", "shim", "wedge", "holdfast", "wpc"),
     "flat.main_door_shutter_fixing_temporary_21": ("shutter", "leaf", "hinge", "hung", "bolt", "lock", "plywood", "panel", "batten", "cleat", "slab", "blockboard"),
     "flat.internal_door_shutter_fixing_with_hardware_22": ("shutter", "leaf", "hinge", "hung", "latch", "handle", "bolt", "plywood", "panel", "temporary", "batten", "cleat", "slab", "aldrop", "blockboard", "flush"),
     "flat.false_ceiling_boxing_24": _FALSE_CEILING_PROOF,
@@ -1087,6 +1089,14 @@ _SHUTTER_ABSENT = (
 ABSENT_IS_ZERO: dict[str, str] = {
     "flat.main_door_shutter_fixing_temporary_21": _SHUTTER_ABSENT,
     "flat.internal_door_shutter_fixing_with_hardware_22": _SHUTTER_ABSENT,
+    "flat.internal_door_frames_18": (
+        'A doorway whose edge is the wall itself (plaster-white or raw concrete/brick-grey, rounded or ragged corners, no separate '
+        'band of different material along both jambs and the head) is a BARE opening: present "no", state "not_started", '
+        'evidence_class RELATED_INFRASTRUCTURE_ONLY; a plaster reveal, a patch of rough cement or a shadow is never a frame. A frame is '
+        'a distinct dark grey/black steel band, a brown timber or WPC section (often with yellow PU foam or mortar in the gap), or a '
+        'clearly different-coloured band, running up BOTH jambs and across the head: name that band and its colour in indicators_found '
+        '(for example "dark grey steel frame"). Do not give a percentage for doorways you cannot see the edge of.'
+    ),
     "flat.windows_43": (
         'A bare window opening (cutout) with no frame is 0%: present "no", state "not_started", evidence_class '
         'RELATED_INFRASTRUCTURE_ONLY; do not list the opening itself as a window in indicators_found. A fixed frame with NO glass or '
