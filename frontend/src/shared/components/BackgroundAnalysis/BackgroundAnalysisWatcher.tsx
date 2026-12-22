@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Alert, Button, Snackbar } from '@mui/material';
+import { Alert, Snackbar } from '@mui/material';
 import { useAuthStore, isManagerOrAdmin } from '@store/authStore';
 import { useWorkflowStore } from '@store/workflowStore';
 import { useBackgroundAnalysisStore } from '@store/backgroundAnalysis';
 import { notificationService } from '@/services/notificationService';
 import { isActiveStatus } from '@/utils/analysisProgress';
 import { isRecentNotification } from '@/utils/notificationRecency';
+import AnalysisAlertActions from './AnalysisAlertActions';
 import type { MockNotification, NotifType } from '@/data/mockData';
 
 const IDLE_POLL_MS = 30_000;   // nothing running: a slow check is enough
@@ -149,17 +150,14 @@ export default function BackgroundAnalysisWatcher() {
       <Alert
         severity={failed ? 'error' : 'success'}
         variant="filled"
-        onClose={dismiss}
-        action={alertNotif?.link ? (
-          <Button
-            color="inherit"
-            size="small"
-            onClick={() => { const link = alertNotif.link; dismiss(); navigate(link); }}
-            sx={{ fontWeight: 700, textTransform: 'none' }}
-          >
-            {failed ? 'Open floor' : 'Review'}
-          </Button>
-        ) : undefined}
+        // A custom action replaces the Alert's own close "X", so the close button is part of the action.
+        action={(
+          <AnalysisAlertActions
+            actionLabel={alertNotif?.link ? (failed ? 'Open floor' : 'Review') : null}
+            onAction={() => { const link = alertNotif?.link; dismiss(); if (link) navigate(link); }}
+            onClose={dismiss}
+          />
+        )}
         sx={{ alignItems: 'center', maxWidth: 560 }}
       >
         <strong>{alertNotif?.title}</strong>
