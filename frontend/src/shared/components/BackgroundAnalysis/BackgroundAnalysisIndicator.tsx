@@ -15,6 +15,7 @@ import {
 } from '@/utils/analysisProgress';
 import { formatNotificationTime } from '@/utils/notificationTime';
 import { projectRunPath } from '@/utils/projectRunJob';
+import StopAnalysisControl from './StopAnalysisControl';
 
 const NAV_OFFSET = 56;
 const FAILED = '#dc2626';
@@ -48,6 +49,7 @@ export default function BackgroundAnalysisIndicator() {
   const jobs = useBackgroundAnalysisStore(s => s.jobs);
   const dismissedIds = useBackgroundAnalysisStore(s => s.dismissed);
   const dismiss = useBackgroundAnalysisStore(s => s.dismiss);
+  const refresh = useBackgroundAnalysisStore(s => s.refresh);
   const [panelAnchor, setPanelAnchor] = useState<HTMLElement | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
@@ -238,6 +240,7 @@ export default function BackgroundAnalysisIndicator() {
                         {job.kind === 'project' ? '' : 'est. '}{pct}% · {formatElapsed(elapsed)}
                       </Typography>
                     </Box>
+                    <StopAnalysisControl job={job} onStopped={() => { void refresh?.(); }} />
                   </>
                 ) : (
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>

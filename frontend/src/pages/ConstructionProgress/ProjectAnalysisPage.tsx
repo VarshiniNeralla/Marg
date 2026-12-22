@@ -229,7 +229,7 @@ export default function ProjectAnalysisPage() {
         )}
       </Box>
 
-      {run && (isRunActive(run.state) || run.state === 'partial' || run.state === 'failed') && (
+      {run && (isRunActive(run.state) || run.state === 'partial' || run.state === 'failed' || run.state === 'cancelled') && (
         <Box data-testid="run-progress" sx={{ p: 2, mb: 2.5, borderRadius: '14px', border: `1.5px solid ${P.border}`, backgroundColor: '#fff' }}>
           <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, mb: 1 }}>
             <Typography sx={{ fontSize: '0.875rem', fontWeight: 700, color: P.strong }}>{runLabel(run)}</Typography>

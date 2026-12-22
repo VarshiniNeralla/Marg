@@ -394,7 +394,7 @@ export interface FloorScope {
 
 // ── Project-wide analysis ────────────────────────────────────────────────────
 
-export type ProjectRunState = 'queued' | 'running' | 'completed' | 'failed' | 'partial';
+export type ProjectRunState = 'queued' | 'running' | 'completed' | 'failed' | 'partial' | 'cancelled';
 
 export interface ProjectRunStatus {
   jobId?: string;
@@ -580,6 +580,16 @@ export const constructionProgressService = {
       timeout: 60_000,
       params: Object.keys(params).length ? params : undefined,
     }));
+  },
+
+  /** Stop the running whole-project analysis. Floors already finished keep their results. */
+  cancelProjectAnalysis(projectId: string): Promise<ProjectRunStatus> {
+    return unwrap(apiClient.post(`/construction-progress/projects/${projectId}/analyze/cancel`));
+  },
+
+  /** Stop a running floor analysis. */
+  cancelFloorAnalysis(floorId: string, jobId: string): Promise<AnalyzeJob> {
+    return unwrap(apiClient.post(`/construction-progress/floors/${floorId}/analyze/jobs/${jobId}/cancel`));
   },
 
   getProjectAnalyzeStatus(projectId: string, jobId?: string): Promise<ProjectRunStatus | null> {
