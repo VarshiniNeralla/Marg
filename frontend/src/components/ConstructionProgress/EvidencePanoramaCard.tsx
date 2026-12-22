@@ -37,7 +37,7 @@ export function useNearViewport(hostRef: React.RefObject<HTMLElement | null>): b
 }
 
 /** A draggable 360 view that fills its (position: relative) parent. Shared by Evidence images and Capture History. */
-export function PanoramaView({ source, mounted, showHint = true }: { source: PanoramaSource; mounted: boolean; showHint?: boolean }) {
+export function PanoramaView({ source, mounted, showHint = true, poster = null }: { source: PanoramaSource; mounted: boolean; showHint?: boolean; poster?: string | null }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<PsvViewer | null>(null);
   // A stitched panorama is known to be 360. A raw upload is probed first (it may be a plain photo).
@@ -172,6 +172,14 @@ export function PanoramaView({ source, mounted, showHint = true }: { source: Pan
         ref={containerRef} data-testid="evidence-panorama"
         sx={{ position: 'absolute', inset: 0, '& .psv-loader-container': { display: 'none !important' } }}
       />
+      {/* The small preview stays visible until the live view is ready, so the tile is never empty or dark. */}
+      {status !== 'ready' && poster && (
+        <Box
+          component="img" src={poster} alt="" draggable={false} data-testid="panorama-poster"
+          onError={(e: React.SyntheticEvent<HTMLImageElement>) => { e.currentTarget.style.display = 'none'; }}
+          sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', zIndex: 1, pointerEvents: 'none' }}
+        />
+      )}
       {status !== 'ready' && (
         <Overlay
           icon={status === 'error' ? 'error' : 'loading'}
