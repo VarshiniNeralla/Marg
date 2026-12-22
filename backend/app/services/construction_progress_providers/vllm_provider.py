@@ -279,6 +279,26 @@ def passes_proof_gate(activity_id: str, pct: float | None, indicators_found: lis
     return False
 
 
+# A window is only complete with glazing. A reading above this with no glazing named is lowered to it.
+WINDOW_FRAME_ONLY_CAP = 50.0
+_GLAZING_TERMS = ("glaz", "glass", "pane", "sash", "shutter", "protective film", "protective sheet", "film")
+
+
+def cap_unglazed_windows(activity_id: str, pct: float | None, indicators_found: list[str] | tuple[str, ...]) -> float | None:
+    """Windows: a fixed frame with no glazing is at most WINDOW_FRAME_ONLY_CAP, never 'completed'.
+
+    Uses only the STRUCTURED indicators_found (never the free text). Glazing counts when a non-negated indicator names glass, a pane,
+    a glazed shutter or sash. Protective film counts too: it sits on glazing, so it hides it and the glazing cannot be disproved.
+    """
+    if activity_id != "flat.windows_43" or pct is None or pct <= WINDOW_FRAME_ONLY_CAP:
+        return pct
+    for entry in indicators_found or ():
+        low = str(entry or "").strip().lower()
+        if low and not _indicator_is_negated(low) and any(t in low for t in _GLAZING_TERMS):
+            return pct
+    return WINDOW_FRAME_ONLY_CAP
+
+
 def normalize_present(value: Any) -> str | None:
     """'yes' | 'no' | 'unclear' | None (field absent)."""
     if value is None:
@@ -1583,6 +1603,11 @@ def parse_assessment_items(
         gate = ""
         if pct is not None:
             pct = reconcile_pct_with_evidence(activity_id, pct, evidence_text, evidence_class=evidence_class)
+            capped = cap_unglazed_windows(activity_id, pct, found_all)
+            if capped is not None and pct is not None and capped < pct:
+                pct = capped
+                if state in ("completed", "mostly_complete"):
+                    state = "in_progress"
             if pct is None:
                 gate = "stage"
             elif pct > 0 and present is not None and present != "yes":

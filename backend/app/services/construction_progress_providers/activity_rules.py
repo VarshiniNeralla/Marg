@@ -452,7 +452,7 @@ FLAT_RULES: dict[str, ActivityRule] = {
             "entrance door is not visible in the photo",
             "cannot tell the opening is the main entrance",
         ),
-        scope_note="A shutter counts only if a vertical panel sits inside the plane of a fixed frame with aligned edges; seeing straight through an open frame means 0% for that opening. 100% = the main entrance leaf is fitted plumb and covers the full opening.",
+        scope_note="A shutter counts only if a vertical panel sits inside the plane of a fixed frame with aligned edges; seeing straight through an open frame means 0% for that opening. 100% = the main entrance leaf is fitted plumb and covers the full opening. A door frame that is clearly in view with no leaf fitted in it is a confident 0%, not unknown.",
         concealed_when_finished=False,
     ),
     "flat.internal_door_shutter_fixing_with_hardware_22": ActivityRule(
@@ -490,7 +490,7 @@ FLAT_RULES: dict[str, ActivityRule] = {
             "doors are not in view or openings are blocked",
             "cannot tell hung from leaning",
         ),
-        scope_note="A shutter counts only if a vertical panel sits inside the plane of a fixed frame with aligned edges; seeing straight through an open frame means 0% for that opening. 100% = every visible internal frame holds a fitted shutter with hinges or fasteners secure.",
+        scope_note="A shutter counts only if a vertical panel sits inside the plane of a fixed frame with aligned edges; seeing straight through an open frame means 0% for that opening. 100% = every visible internal frame holds a fitted shutter with hinges or fasteners secure. A door frame that is clearly in view with no leaf fitted in it is a confident 0%, not unknown.",
         concealed_when_finished=False,
     ),
     "flat.false_ceiling_boxing_24": ActivityRule(
@@ -628,11 +628,11 @@ FLAT_RULES: dict[str, ActivityRule] = {
             "wrapped or crated windows not fixed, or frames loose in the opening without fixing or sealing",
         ),
         unable_to_determine_when=(
-            "protective plastic film hides the glazing: shutter or glass completion cannot be verified",
+            "protective plastic film hides the glazing: score the fixed frame and say glazing cannot be verified (the window is not completed)",
             "openings are not in view or hidden by scaffolding or sheets",
             "cannot tell fixed from leaning",
         ),
-        scope_note="100% = every window opening in view holds a fixed frame; frame stacked or leaning is 0.",
+        scope_note="100% = every window opening in view has a fixed frame AND glazing (glass or glazed shutters) fitted. Frame fixed but no glazing is at most 50% and never completed; a bare opening (cutout) with no frame is 0; a frame stacked or leaning is 0.",
         concealed_when_finished=False,
     ),
     "flat.railing_42": ActivityRule(
@@ -937,7 +937,9 @@ PROOF_INDICATORS: dict[str, tuple[str, ...]] = {
     "flat.false_ceiling_boxing_24": _FALSE_CEILING_PROOF,
     "flat.electrical_wiring_23": ("conduit", "box", "wire", "cable", "fan hook", "mcb", "chase"),
     "flat.gypsum_41": _WALL_FINISH_PROOF + ("board joint", "screw head", "jointing", "tape", "joint compound"),
-    "flat.windows_43": ("window", "glazing", "glazed", "glass", "ventilator", "sash", "frame", "gasket", "weatherstrip", "sealant", "foam", "casement", "sliding", "track", "mullion", "transom", "upvc", "aluminium", "aluminum", "handle", "lock", "pane", "protective film", "protective sheet"),
+    # A window is proved by its frame or glazing. The bare word "window" (the opening itself), sealant, foam, handle, lock or track
+    # alone are NOT proof: an empty cutout, or a sealed gap, must not earn progress.
+    "flat.windows_43": ("frame", "glazing", "glazed", "glass", "sash", "gasket", "weatherstrip", "casement", "mullion", "transom", "upvc", "aluminium", "aluminum", "pane", "ventilator", "protective film", "protective sheet"),
     "flat.railing_42": ("railing", "handrail", "post", "baluster", "balustrade", "glass panel", "rail"),
     "flat.putty_39": _PUTTY_PROOF,
     "flat.paint_40": _PAINT_PROOF,
@@ -1074,6 +1076,26 @@ def _build_block(rule: ActivityRule, counts: tuple[int, ...]) -> str:
     return "\n".join(lines)
 
 
+# Activities where the thing to find is often plainly ABSENT while its opening is in view (an empty door frame, a bare window cutout).
+# That is a confident 0%, so the model is told not to answer "unknown" for it. "Unknown" is only for openings that are not in view.
+_SHUTTER_ABSENT = (
+    'When a door frame of this kind is clearly in view and no shutter leaf is fitted in it (you see straight through it, or the leaf '
+    'is only leaning, stacked or propped), score it 0%: present "no", state "not_started", evidence_class RELATED_INFRASTRUCTURE_ONLY, '
+    'and name the empty frame in indicators_found. Do NOT answer unable_to_determine or INSUFFICIENT_STAGE_EVIDENCE for it. '
+    'Use unable_to_determine or not_visible only when no door of this kind is in view.'
+)
+ABSENT_IS_ZERO: dict[str, str] = {
+    "flat.main_door_shutter_fixing_temporary_21": _SHUTTER_ABSENT,
+    "flat.internal_door_shutter_fixing_with_hardware_22": _SHUTTER_ABSENT,
+    "flat.windows_43": (
+        'A bare window opening (cutout) with no frame is 0%: present "no", state "not_started", evidence_class '
+        'RELATED_INFRASTRUCTURE_ONLY; do not list the opening itself as a window in indicators_found. A fixed frame with NO glass or '
+        'glazed shutter fitted is in_progress with scope_done_band "26-50" at most, never completed. 100% needs the frame AND glazing '
+        'in every opening in view: when you see glass or glazed panels, name them in indicators_found (for example "glazing", "glass pane").'
+    ),
+}
+
+
 def _build_guide_block(rule: ActivityRule, guide: str) -> str:
     """The project's visual cue guide, word for word and never trimmed, plus the server-side proof rule."""
     lines = [
@@ -1089,6 +1111,9 @@ def _build_guide_block(rule: ActivityRule, guide: str) -> str:
             "  Proof needed: name at least one of these in indicators_found, else unable_to_determine: "
             + ", ".join(rule.proof_indicators[:10])
         )
+    absent = ABSENT_IS_ZERO.get(rule.activity_id)
+    if absent:
+        lines.append(f"  Absent rule: {absent}")
     if rule.concealed_when_finished:
         lines.append("  Concealed once finished: never claim direct verification when covered (except where the guide says tiling proves it).")
     return "\n".join(lines)

@@ -286,8 +286,9 @@ VISUAL_CRITERIA: dict[str, str] = {
     ),
     "flat.windows_43": (
         "DRAFT (v5.0). Windows = window frames, glazing, window shutters or ventilator frames "
-        "fixed in the wall opening, any room. % = fixed windows / visible window openings. A "
-        "frame or glass stacked, leaning, on the floor or wrapped = 0. An empty opening = 0."
+        "fixed in the wall opening, any room. 100% needs the frame AND glazing fitted in every "
+        "visible opening; a fixed frame with no glass is at most 50% (never completed). A "
+        "frame or glass stacked, leaning, on the floor or wrapped = 0. An empty opening (cutout) = 0."
     ),
     # ── Common area (0–9) ────────────────────────────────────────────────────
     "common.mep_works_fire_fighting_electrical_0": (

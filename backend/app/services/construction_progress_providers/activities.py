@@ -366,7 +366,8 @@ _CORE_SERVICE_LINES_CRITERIA = (
 _CORE_DOOR_SHUTTERS_CRITERIA = (
     "Door Shutters = the main-entrance shutter and internal door shutters "
     "hung in their frames (temporary leaves acceptable). A shutter leaning against a "
-    "wall, lying on the floor or still wrapped is NOT fixed (0%)."
+    "wall, lying on the floor or still wrapped is NOT fixed (0%). A door frame that is in view "
+    "with no leaf fitted in it (you can see straight through) is a clear 0%, not unknown."
 )
 
 # (activity_id, display name, component ids - empty = scored directly under its own id)
