@@ -65,6 +65,13 @@ from app.services.construction_progress_providers.precedence import (
     apply_precedence,
 )
 from app.services.construction_progress_providers.activity_rules import RULES, render_rule_block
+from app.services.construction_progress_providers.window_verifier import (
+    MAX_VIEWS_VERIFIED,
+    VERIFIER_PROMPT,
+    WINDOWS_ID,
+    apply_window_verdict,
+    view_confirms_window,
+)
 from app.services.construction_progress_providers.evidence_selection import (
     MAX_EVIDENCE,
     Observation,
@@ -1449,11 +1456,60 @@ class VllmConstructionProgressProvider(ConstructionProgressProvider):
             usage_out=usage_out,
         )
 
-        return parse_assessment_items(
+        parsed = parse_assessment_items(
             raw,
             valid_ids={a.activity_id for a in activities},
             view_names={spec.name for spec, _ in views},
         )
+        win = parsed.get(WINDOWS_ID)
+        if win is not None and (win.get("completion_pct") or 0) > 0:
+            parsed[WINDOWS_ID] = await self._verify_windows(capture, win, views)
+        return parsed
+
+    async def _verify_windows(
+        self,
+        capture: CaptureRef,
+        entry: dict[str, Any],
+        views: list[tuple[ViewSpec, bytes]],
+    ) -> dict[str, Any]:
+        """Re-check the views behind a Windows reading one by one; keep only glazed, framed windows."""
+        by_name = {spec.name: b for spec, b in views}
+        cited = [v for v in (entry.get("views") or []) if v in by_name]
+        names = (cited or [spec.name for spec, _ in views])[:MAX_VIEWS_VERIFIED]
+
+        async def _one(name: str) -> tuple[str, bool | None]:
+            b64 = base64.b64encode(by_name[name]).decode("ascii")
+            payload: dict[str, Any] = {
+                "model": self._model,
+                "messages": [{
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": VERIFIER_PROMPT},
+                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
+                    ],
+                }],
+                "temperature": 0,
+                "max_tokens": 700,
+                "response_format": {"type": "json_object"},
+            }
+            try:
+                raw = await self._chat_completion(
+                    payload,
+                    log_label=f"construction-progress capture={capture.capture_id} window-check={name}",
+                )
+            except Exception as exc:
+                logger.warning(
+                    "[construction-progress] window check failed capture={} view={}: {}",
+                    capture.capture_id, name, exc,
+                )
+                return name, None
+            return name, view_confirms_window(raw)
+
+        results = await asyncio.gather(*[_one(n) for n in names])
+        if all(ok is None for _, ok in results):
+            return apply_window_verdict(entry, [], verified=False)
+        confirmed = [n for n, ok in results if ok]
+        return apply_window_verdict(entry, confirmed, verified=True)
 
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json"}

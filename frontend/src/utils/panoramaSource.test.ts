@@ -79,3 +79,11 @@ describe('thumbnailOf', () => {
     expect(thumbnailOf(undefined)).toBeNull();
   });
 });
+
+describe('panoramaSourceOf thumbnail', () => {
+  it('carries the capture thumbnail so any card can show it before the big image', () => {
+    expect(panoramaSourceOf({ id: '1', processedPanoramaUrl: 'big.jpg', mediaAssets: [{ thumbnail_url: 't.jpg' }] }).thumbnail).toBe('https://media.test/t.jpg');
+    expect(panoramaSourceOf({ id: '1', processedPanoramaUrl: 'big.jpg' }).thumbnail).toBeNull();
+    expect(panoramaSourceOf(null).thumbnail).toBeNull();
+  });
+});
