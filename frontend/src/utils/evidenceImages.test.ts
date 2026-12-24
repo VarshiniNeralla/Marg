@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FloorProgressSnapshot, RoomActivityAssessment } from '@/services/constructionProgressService';
-import { collectEvidence, evidencePath, evidenceTitle, roomKey, roomsOf } from './evidenceImages';
+import { collectEvidence, evidencePath, evidenceTitle, inferredNoteOf, roomKey, roomsOf } from './evidenceImages';
 
 const detail = (captureId: string, flatName: string, roomName: string, role: 'direct' | 'inferred' = 'direct') => ({
   captureId, role, flatName, roomName, views: ['front'], capturedAt: '2026-11-20T10:00:00Z', confidencePct: 80,
@@ -124,5 +124,28 @@ describe('titles and rooms', () => {
       ['Flat 301 · Bedroom 1', 4], ['Flat 301 · Living', 1], ['Common Area · Lobby', 1],
     ]);
     expect(roomKey(items[0])).toBe(roomsOf(items)[0].key);
+  });
+});
+
+describe('inferredNoteOf', () => {
+  it('says why an inferred reading was inferred, from the activity sentence', () => {
+    const a = act('screed', ['t1'], { detectionType: 'inferred', evidence: 'Inferred from tiling: tiles are laid on this floor, so the screed beneath is completed (project rule).' });
+    expect(inferredNoteOf(a)).toBe('Inferred from tiling');
+    const b = act('screed', ['w1'], { detectionType: 'inferred', evidence: 'Inferred from Waterproofing Works: a waterproofing coat covers the floor.' });
+    expect(inferredNoteOf(b)).toBe('Inferred from Waterproofing Works');
+  });
+
+  it('is empty for direct readings and for sentences that do not start with it', () => {
+    expect(inferredNoteOf(act('screed', ['a'], { evidence: 'Inferred from tiling: x' }))).toBeUndefined();
+    expect(inferredNoteOf(act('screed', ['a'], { detectionType: 'inferred', evidence: 'A grey screed layer is visible.' }))).toBeUndefined();
+  });
+
+  it('is carried on each evidence item of an inferred reading', () => {
+    const a = act('screed', ['t1'], {
+      detectionType: 'inferred', evidence: 'Inferred from tiling: tiles laid.',
+      evidenceDetails: [detail('t1', 'Flat 301', 'Living', 'inferred')],
+    });
+    const snap = snapshot({ flatProgress: [{ flatName: 'Flat 301', completionPct: 50, roomsComplete: 0, roomsTotal: 1, rooms: [{ roomName: 'Living', isComplete: false, activities: [a] }] }] });
+    expect(collectEvidence(snap, 'screed').items[0].inferredNote).toBe('Inferred from tiling');
   });
 });

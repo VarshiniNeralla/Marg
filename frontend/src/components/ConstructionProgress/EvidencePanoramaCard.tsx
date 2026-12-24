@@ -28,7 +28,7 @@ export default function EvidencePanoramaCard({
   const near = useNearViewport(hostRef);
 
   const date = formatDateTime(item.capturedAt);
-  const role = ROLE_LABEL[item.role] ?? 'Evidence';
+  const role = (item.role === 'inferred' && item.inferredNote) || ROLE_LABEL[item.role] || 'Evidence';
   return (
     <Box
       data-testid="evidence-card"
@@ -36,7 +36,7 @@ export default function EvidencePanoramaCard({
     >
       <Box ref={hostRef} sx={{ position: 'relative', height: { xs: 260, sm: 340, md: 380 }, backgroundColor: '#0f1929' }}>
         {source
-          ? <PanoramaTile source={source} thumb={source.thumbnail ?? null} near={near} label={evidenceTitle(item)} showHint />
+          ? <PanoramaTile source={source} thumb={source.thumbnail ?? null} near={near} label={evidenceTitle(item)} showHint focusView={item.views[0]} />
           : <Overlay icon="loading" text="Loading…" />}
       </Box>
       <Box sx={{ p: 1.25 }}>

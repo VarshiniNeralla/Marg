@@ -21,6 +21,7 @@ from app.services.construction_progress_providers.activity_rules import (
     DEPENDENCIES,
     rule_for,
 )
+from app.services.construction_progress_providers.surface_verifiers import IND_COAT, IND_SHEET, IND_TILES
 from app.services.construction_progress_providers.progress_aggregation import (
     DETECTION_DIRECT,
     DETECTION_INFERRED,
@@ -262,10 +263,36 @@ def _floor_tile_driver(unit: dict[str, dict[str, Any]]) -> tuple[str, dict[str, 
     return None
 
 
+_FLOOR_COVER_WHY = {
+    IND_TILES: "tiles are laid or being laid on this floor",
+    IND_SHEET: "a blue protective sheet covers this floor",
+    IND_COAT: "a waterproofing coat covers this floor",
+}
+
+
+def _verified_floor_cover(entry: dict[str, Any] | None) -> str | None:
+    """The phrase the screed check wrote when it SAW tiles, a blue sheet or a coat on the floor (else None)."""
+    for text in (entry or {}).get("indicators_found") or ():
+        if text in _FLOOR_COVER_WHY:
+            return text
+    return None
+
+
 def apply_screed_tiling_rule(unit: dict[str, dict[str, Any]]) -> bool:
-    """Floor tiles laid, being laid, or a blue protective sheet over the floor mean the screed is completed. In place."""
-    if _already_complete(unit.get(SCREED_ID)):
-        return False
+    """Floor tiles laid, being laid, or a blue protective sheet over the floor mean the screed is completed. In place.
+
+    A screed reading the second look verified as "tiles / sheet / coat on the floor" is shown as inferred (with the
+    photos of that floor) instead of as a directly seen screed layer.
+    """
+    existing = unit.get(SCREED_ID)
+    if _already_complete(existing):
+        cover = _verified_floor_cover(existing)
+        if cover is None or existing.get("detection") == DETECTION_INFERRED:
+            return False
+        kind = "tiling" if cover == IND_TILES else ("the blue protective sheet" if cover == IND_SHEET else "the waterproofing coat")
+        why = f"Inferred from {kind}: {_FLOOR_COVER_WHY[cover]}, so the screed beneath is completed (project rule)."
+        _credit_full(unit, SCREED_ID, existing, why, driver_id=SCREED_ID if cover != IND_COAT else WATERPROOFING_ID)
+        return True
     found = _floor_tile_driver(unit)
     if found is None:
         return False
@@ -291,6 +318,21 @@ def apply_screed_punning_rule(unit: dict[str, dict[str, Any]]) -> bool:
     return False
 
 
+def apply_screed_waterproofing_rule(unit: dict[str, dict[str, Any]]) -> bool:
+    """A waterproofing coat on the floor means the screed under it is completed (project rule). In place.
+
+    Needs a DIRECTLY seen coat (a waterproofing reading above 0 that is not itself inferred from tiling).
+    """
+    if _already_complete(unit.get(SCREED_ID)):
+        return False
+    entry = unit.get(WATERPROOFING_ID)
+    if entry is None or not _driver_ok(entry, allow_inferred=False):
+        return False
+    why = "Inferred from Waterproofing Works: a waterproofing coat covers the floor, so the screed beneath is completed (project rule)."
+    _credit_full(unit, SCREED_ID, entry, why, driver_id=WATERPROOFING_ID)
+    return True
+
+
 def screed_inferred_from_tiling(entries: Any) -> bool:
     """True when any room's screed was credited because tiles are laid / being laid or a blue protective sheet is seen.
 
@@ -312,10 +354,27 @@ def apply_wet_area_tiling_rule(unit: dict[str, dict[str, Any]]) -> bool:
         utility or sit-out has, as they have no tiling activity of their own).
     Returns True when the waterproofing entry was raised.
     """
-    if _already_complete(unit.get(WATERPROOFING_ID)):
+    existing = unit.get(WATERPROOFING_ID)
+    if _already_complete(existing):
+        # A waterproofing reading the second look verified as "tiles / blue sheet on this floor" is tiling-based, not a
+        # coat seen directly: show it as inferred from tiling (with the photos of that floor).
+        cover = _verified_floor_cover(existing)
+        if cover in (IND_TILES, IND_SHEET) and existing.get("detection") != DETECTION_INFERRED:
+            why = (
+                "Inferred from the tiles laid on this wet-area floor: tiling means waterproofing was completed beneath it (project rule)."
+                if cover == IND_TILES
+                else "Inferred from the blue protective sheet over this wet-area floor: the floor is finished, so the waterproofing beneath is completed (project rule)."
+            )
+            _credit_full(unit, WATERPROOFING_ID, existing, why, driver_id=TOILET_FLOORING_ID)
+            return True
         return False
     driver_id: str | None = next(
-        (aid for aid in TOILET_TILING_IDS if unit.get(aid) is not None and _driver_ok(unit[aid], allow_inferred=False)),
+        (
+            aid for aid in TOILET_TILING_IDS
+            if unit.get(aid) is not None and _driver_ok(unit[aid], allow_inferred=False)
+            # Tile adhesive alone (or tiles only stacked) is not tiling: when the reading names what it saw, it must be laid tiles.
+            and (not unit[aid].get("indicators_found") or indicates_laid_tiles(unit[aid].get("indicators_found")))
+        ),
         None,
     )
     driver = unit[driver_id] if driver_id else None
@@ -337,6 +396,7 @@ def apply_tile_rules(unit: dict[str, dict[str, Any]], *, wet_area: bool) -> None
     """All of the project's tile / blue-sheet rules for one room, in the order that lets each feed the next."""
     apply_blue_sheet_rule(unit)
     if not apply_screed_tiling_rule(unit):
-        apply_screed_punning_rule(unit)
+        if not apply_screed_waterproofing_rule(unit):
+            apply_screed_punning_rule(unit)
     if wet_area:
         apply_wet_area_tiling_rule(unit)

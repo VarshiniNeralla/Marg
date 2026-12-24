@@ -251,11 +251,12 @@ _SURFACE_BY_ID: dict[str, str] = {
 }
 
 # Room-type tokens derived from flat_finishing_rosters layouts.
-_ROOMS_TOILET = frozenset({"toilet", "m. toilet", "toilet-1", "toilet-2", "toilet-3"})
+_ROOMS_TOILET = frozenset({"toilet", "m. toilet", "toilet-1", "toilet-2", "toilet-3", "bathroom", "bath", "washroom", "wc"})
 _ROOMS_KITCHEN = frozenset({"kitchen"})
-_ROOMS_BALCONY = frozenset({"balcony", "sit-out"})
-_ROOMS_UTILITY = frozenset({"utility"})
+_ROOMS_BALCONY = frozenset({"balcony", "sit-out", "sitout"})
+_ROOMS_UTILITY = frozenset({"utility", "wash"})
 _ROOMS_WET = _ROOMS_TOILET | _ROOMS_UTILITY | _ROOMS_BALCONY
+_ROOMS_MAIN_ENTRANCE = frozenset({"drawing", "entrance", "foyer", "main entrance"})
 # Common-area room tokens (matched via substring/token overlap in vllm_provider).
 _ROOMS_CORRIDOR = frozenset({"corridor", "passage", "common passage", "common corridor"})
 _ROOMS_STAIRCASE = frozenset({"staircase", "stair", "stairs", "stairwell"})
@@ -279,6 +280,8 @@ _APPLICABLE_BY_ID: dict[str, frozenset[str]] = {
     "flat.ms_railing_for_utility_13": _ROOMS_UTILITY,
     "flat.toilet_utility_dado_15": _ROOMS_TOILET,
     "flat.toilet_utility_balcony_flooring_14": _ROOMS_TOILET,
+    # The main entrance is in the Drawing room (project answer); elsewhere that part of Door Shutters is "unknown", not 0.
+    "flat.main_door_shutter_fixing_temporary_21": _ROOMS_MAIN_ENTRANCE,
     "flat.waterproofing_8": _ROOMS_WET,
     "flat.plumbing_pvc_waterline_7": _ROOMS_TOILET | _ROOMS_KITCHEN | _ROOMS_UTILITY,
     "flat.toilet_door_frame_9": _ROOMS_TOILET,

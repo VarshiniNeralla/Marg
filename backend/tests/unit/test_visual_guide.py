@@ -298,10 +298,38 @@ def test_a_dry_room_never_gets_waterproofing_from_tiles():
 
 
 def test_no_tile_evidence_changes_nothing():
-    unit = {SCREED: _direct(40.0, found=["screed"]), WPF: _direct(30.0, found=["coating"])}
+    unit = {SCREED: _direct(40.0, found=["screed"]), WPF: _direct(0.0, found=[])}
     before = {k: dict(v) for k, v in unit.items()}
     apply_tile_rules(unit, wet_area=True)
     assert unit == before
+
+
+def test_a_directly_seen_waterproofing_coat_means_the_screed_is_done_and_is_labelled_inferred():
+    unit = {SCREED: _direct(40.0, found=["screed"]), WPF: _direct(30.0, found=["coating"], cap="w1")}
+    apply_tile_rules(unit, wet_area=True)
+    assert unit[SCREED]["pct"] == 100.0 and unit[SCREED]["detection"] == "inferred"
+    assert unit[SCREED]["inferred_from"] == WPF and unit[SCREED]["evidence_ids"] == ["w1"]
+    assert unit[SCREED]["direct_pct"] == 40.0
+
+
+def test_a_verified_tiles_reading_on_the_screed_is_shown_as_inferred_with_its_photos():
+    from app.services.construction_progress_providers.surface_verifiers import IND_TILES
+    unit = {SCREED: _direct(100.0, found=[IND_TILES], cap="t1")}
+    apply_tile_rules(unit, wet_area=False)
+    assert unit[SCREED]["detection"] == "inferred" and unit[SCREED]["evidence_ids"] == ["t1"]
+    assert unit[SCREED]["evidence"].startswith("Inferred from tiling")
+
+
+def test_a_directly_seen_complete_screed_layer_stays_direct():
+    unit = {SCREED: _direct(100.0, found=["levelled cement-sand screed layer"], cap="s1")}
+    apply_tile_rules(unit, wet_area=False)
+    assert unit[SCREED]["detection"] == "direct"
+
+
+def test_adhesive_only_dado_does_not_make_waterproofing_done():
+    unit = {"flat.toilet_utility_dado_15": _direct(13.0, found=["tile adhesive on toilet wall"])}
+    apply_tile_rules(unit, wet_area=True)
+    assert WPF not in unit
 
 
 # -- 4. whole pipeline, stubbed vision call ----------------------------------------------------------------------
@@ -374,3 +402,25 @@ def test_floor_screed_is_not_forced_to_100_without_tiling():
     }
     cards = _floor_card(per_capture, (("living", "Living Room"), ("bedroom", "Bedroom-1")))
     assert cards[SCREED].completion_pct < 100.0
+
+
+# ---- waterproofing verified from tiles is shown as inferred from tiling ----
+def test_waterproofing_seen_as_tiles_is_labelled_inferred_with_photos():
+    from app.services.construction_progress_providers import sequence_inference as seq
+    from app.services.construction_progress_providers import surface_verifiers as svv
+    unit = {
+        "flat.waterproofing_8": {"pct": 100.0, "conf": 80.0, "detection": "direct", "indicators_found": [svv.IND_TILES],
+                                  "evidence_ids": ["capA"], "capture_id": "capA", "views": ["floor"]},
+    }
+    assert seq.apply_wet_area_tiling_rule(unit) is True
+    wp_entry = unit["flat.waterproofing_8"]
+    assert wp_entry["detection"] == seq.DETECTION_INFERRED and wp_entry["pct"] == 100.0
+    assert wp_entry["evidence_ids"] == ["capA"] and "tiling" in wp_entry["evidence"].lower()
+
+
+def test_a_directly_seen_coat_stays_direct():
+    from app.services.construction_progress_providers import sequence_inference as seq
+    from app.services.construction_progress_providers import surface_verifiers as svv
+    unit = {"flat.waterproofing_8": {"pct": 100.0, "conf": 80.0, "detection": "direct", "indicators_found": [svv.IND_COAT]}}
+    assert seq.apply_wet_area_tiling_rule(unit) is False
+    assert unit["flat.waterproofing_8"]["detection"] == "direct"

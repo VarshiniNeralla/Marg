@@ -42,6 +42,8 @@ STALE_AFTER_DAYS = 7
 # bound only protects the stored report from growing without limit.
 MAX_EVIDENCE = 12
 MAX_INDICATORS = 6
+# Evidence photos must agree with the score: a capture that shows far more than the final score is not shown for it.
+EVIDENCE_PCT_MARGIN = 25.0
 
 
 @dataclass(frozen=True)
@@ -127,7 +129,7 @@ def resolve_observations(observations: Sequence[Observation]) -> dict[str, Any]:
 
     supporting = [
         o for o in fresh
-        if o.pct is not None and o.pct > 0 and o.conf >= RELIABLE_CONFIDENCE
+        if o.pct is not None and o.pct > 0 and o.conf >= RELIABLE_CONFIDENCE and o.pct <= pct + EVIDENCE_PCT_MARGIN
     ]
     supporting.sort(
         key=lambda o: (
@@ -145,7 +147,8 @@ def resolve_observations(observations: Sequence[Observation]) -> dict[str, Any]:
     if pct <= 0:
         evidence_ids = []  # nothing was done: there is nothing for a photo to prove
 
-    primary = next((o for o in supporting if o.capture_id in evidence_ids), lowest)
+    # The words shown with the score are the lowest (score-setting) reading's own, never another capture's.
+    primary = lowest if lowest in supporting else next((o for o in supporting if o.capture_id in evidence_ids), lowest)
     return {
         "pct": pct,
         "conf": max(o.conf for o in fresh if o.pct is not None and o.pct == pct) if any(

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Box, IconButton, Typography } from '@mui/material';
 import { FullscreenRounded, ImageNotSupportedRounded, ViewInArRounded } from '@mui/icons-material';
 import '@photo-sphere-viewer/core/index.css';
+import { viewFocus } from '@/utils/viewFocus';
 import {
   classifyProjection, zoomFromHfov, type PanoramaSource, type Projection,
 } from '@/utils/panoramaSource';
@@ -36,7 +37,7 @@ export function useNearViewport(hostRef: React.RefObject<HTMLElement | null>): b
 }
 
 /** A draggable 360 view that fills its (position: relative) parent. Shared by Evidence images and Capture History. */
-export function PanoramaView({ source, mounted, showHint = true, poster = null }: { source: PanoramaSource; mounted: boolean; showHint?: boolean; poster?: string | null }) {
+export function PanoramaView({ source, mounted, showHint = true, poster = null, focusView }: { source: PanoramaSource; mounted: boolean; showHint?: boolean; poster?: string | null; focusView?: string }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<PsvViewer | null>(null);
   // A stitched panorama is known to be 360. A raw upload is probed first (it may be a plain photo).
@@ -68,6 +69,8 @@ export function PanoramaView({ source, mounted, showHint = true, poster = null }
     setStatus('loading');
     const isDual = projection === 'dualfisheye';
     const o = source.orientation;
+    // Face the wall or floor where the work was seen (a raw dual-fisheye keeps its own starting direction).
+    const focus = isDual ? null : viewFocus(focusView);
 
     void (async () => {
       try {
@@ -83,8 +86,8 @@ export function PanoramaView({ source, mounted, showHint = true, poster = null }
           minFov: MIN_FOV,
           maxFov: MAX_FOV,
           defaultZoomLvl: zoomFromHfov(o.initialHorizontalFovDegrees, MIN_FOV, MAX_FOV),
-          defaultYaw: isDual ? Math.PI : `${o.initialViewHeadingDegrees}deg`,
-          defaultPitch: `${o.initialViewPitchDegrees}deg`,
+          defaultYaw: isDual ? Math.PI : `${focus ? focus.yawDeg : o.initialViewHeadingDegrees}deg`,
+          defaultPitch: `${focus ? focus.pitchDeg : o.initialViewPitchDegrees}deg`,
           // Drag with one finger or the mouse, zoom with the wheel or a pinch.
           touchmoveTwoFingers: false,
           mousewheelCtrlKey: false,
@@ -137,7 +140,7 @@ export function PanoramaView({ source, mounted, showHint = true, poster = null }
         viewerRef.current = null;
       }
     };
-  }, [mounted, url, projection, source.orientation]);
+  }, [mounted, url, projection, source.orientation, focusView]);
 
   const fullscreen = () => { try { viewerRef.current?.toggleFullscreen(); } catch { /* not ready */ } };
 

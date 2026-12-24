@@ -28,11 +28,20 @@ def test_low_confidence_readings_cannot_set_a_value():
 
 
 def test_value_is_the_lowest_reliable_reading_and_evidence_is_supporting_captures_only():
-    r = resolve_observations([obs("low", 40.0, 60.0), obs("high", 80.0, 90.0), obs("blur", 100.0, 30.0)])
+    r = resolve_observations([obs("low", 40.0, 60.0), obs("near", 55.0, 90.0), obs("blur", 100.0, 30.0)])
     assert r["pct"] == 40.0
     assert "blur" not in r["evidence_ids"]               # unreliable photo is never evidence
-    assert r["evidence_ids"][0] == "high"                # clearest first (higher confidence)
-    assert set(r["evidence_ids"]) == {"high", "low"}
+    assert r["evidence_ids"][0] == "near"                # clearest first (higher confidence)
+    assert set(r["evidence_ids"]) == {"near", "low"}
+
+
+def test_photos_and_words_agree_with_the_score():
+    # The score is the lowest reading (38). A capture that shows far more (100) is not evidence for it, and the
+    # sentence shown is the score-setting capture's own, never the other capture's "all finished" text.
+    r = resolve_observations([obs("partial", 38.0, 60.0), obs("done", 100.0, 90.0)])
+    assert r["pct"] == 38.0
+    assert r["evidence_ids"] == ["partial"]
+    assert r["evidence"] == "saw 38.0"
 
 
 def test_zero_percent_has_no_evidence_images():
