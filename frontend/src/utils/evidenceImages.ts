@@ -22,6 +22,15 @@ export interface EvidenceItem extends EvidenceDetail {
   /** Where the capture came from, for the card title even when the snapshot has no detail row for it. */
   flatName: string;
   roomName: string;
+  /** For inferred evidence: the reason in words, e.g. "Inferred from tiling". */
+  inferredNote?: string;
+}
+
+/** "Inferred from tiling" taken from the activity's own sentence ("Inferred from tiling: tiles are laid..."). */
+export function inferredNoteOf(a: RoomActivityAssessment): string | undefined {
+  if (a.detectionType !== 'inferred') return undefined;
+  const m = /^Inferred from ([^:(.]+)/.exec(a.evidence ?? '');
+  return m ? `Inferred from ${m[1].trim()}` : undefined;
 }
 
 export interface CollectedEvidence {
@@ -36,6 +45,7 @@ function detailsOf(a: RoomActivityAssessment, flatName: string, roomName: string
       flatName: d.flatName || flatName,
       roomName: d.roomName || roomName,
       views: d.views ?? [],
+      inferredNote: d.role === 'inferred' ? inferredNoteOf(a) : undefined,
     }));
   }
   // Older snapshots only stored the capture ids.
@@ -47,6 +57,7 @@ function detailsOf(a: RoomActivityAssessment, flatName: string, roomName: string
     views: [],
     capturedAt: a.lastCapturedAt ?? null,
     confidencePct: a.confidencePct ?? 0,
+    inferredNote: inferredNoteOf(a),
   }));
 }
 

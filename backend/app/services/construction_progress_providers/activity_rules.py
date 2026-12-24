@@ -910,10 +910,10 @@ COMMON_RULES: dict[str, ActivityRule] = {
 # alone is never proof. Kept as one table so they can be reviewed in one place.
 
 _PIPE_PROOF = ("pipe", "conduit", "clamp", "outlet", "connection", "hanger", "sprinkler", "sleeve", "stub", "duct", "drain")
-_PLASTER_PROOF = ("plaster", "punn", "pop finish", "gauge strip", "cement", "screed line", "grey")
+_PLASTER_PROOF = ("plaster", "punn", "pop finish", "gauge strip", "screed line")
 # Gypsum / punning (one merged activity) is judged from the wall surface itself: white, smooth, uniformly
 # finished walls (or the workers applying it) are the primary evidence.
-_WALL_FINISH_PROOF = ("smooth", "white", "uniform", "worker", "gypsum", "even finish", "even surface") + _PLASTER_PROOF
+_WALL_FINISH_PROOF = ("smooth", "white", "uniform", "gypsum", "even finish", "even surface") + _PLASTER_PROOF
 _PUTTY_PROOF = ("putty", "skim", "trowel", "blade", "sanding", "sanded", "patch", "coat")
 _PAINT_PROOF = ("paint", "primer", "coat", "roller", "cut-in", "cut in", "masked", "masking", "splash", "brush")
 _FALSE_CEILING_PROOF = (
@@ -922,20 +922,20 @@ _FALSE_CEILING_PROOF = (
 )
 
 PROOF_INDICATORS: dict[str, tuple[str, ...]] = {
-    "flat.floor_screed_1": ("screed", "tile", "tiling", "blue protective sheet", "blue sheet", "protective sheet", "levelled", "leveled", "cement-sand", "sand-cement", "sand cement", "rail", "level peg", "trowel"),
+    "flat.floor_screed_1": ("screed", "tile", "tiling", "blue protective sheet", "blue sheet", "protective sheet", "levelled", "leveled", "cement-sand", "sand-cement", "sand cement", "rail", "level peg", "trowel", "waterproof"),
     "flat.mep_ceiling_services_plumbing_fire_gas_3": _PIPE_PROOF + ("gas line",),
     "flat.plumbing_pvc_waterline_7": ("pipe", "stub", "elbow", "chase", "cpvc", "pvc", "tee", "floor trap"),
     "flat.ceiling_punning_2": _PLASTER_PROOF + ("smooth", "uniform", "shuttering", "honeycomb", "worker", "gypsum"),
     "flat.wall_punning_4": _WALL_FINISH_PROOF,
     "flat.waterproofing_8": ("waterproof", "coating", "membrane", "tile", "tiling", "dado", "drain", "slurry", "upturn", "bund", "ponding", "brush", "grout", "protective sheet"),
-    "flat.toilet_utility_balcony_flooring_14": ("tile", "blue protective sheet", "blue sheet", "protective sheet", "grout", "joint", "spacer", "adhesive", "bedding", "slope"),
-    "flat.toilet_utility_dado_15": ("tile", "joint", "spacer", "adhesive", "dado", "grout"),
-    "flat.vitrified_flooring_16": ("tile", "vitrified", "blue protective sheet", "blue sheet", "protective sheet", "grout", "porcelain", "joint", "spacer", "skirting", "threshold", "bedding", "alignment"),
+    "flat.toilet_utility_balcony_flooring_14": ("tile", "blue protective sheet", "blue sheet", "protective sheet", "grout", "spacer"),
+    "flat.toilet_utility_dado_15": ("tile", "spacer", "grout"),
+    "flat.vitrified_flooring_16": ("tile", "vitrified", "blue protective sheet", "blue sheet", "protective sheet", "grout", "porcelain", "spacer"),
     # Only words that name the frame itself. Generic words (head, grout, foam, plug, prop, anchor, lintel) are also true of a bare
     # doorway, so they no longer prove a frame on their own.
     "flat.internal_door_frames_18": ("frame", "jamb", "shim", "wedge", "holdfast", "wpc"),
-    "flat.main_door_shutter_fixing_temporary_21": ("shutter", "leaf", "hinge", "hung", "bolt", "lock", "plywood", "panel", "batten", "cleat", "slab", "blockboard"),
-    "flat.internal_door_shutter_fixing_with_hardware_22": ("shutter", "leaf", "hinge", "hung", "latch", "handle", "bolt", "plywood", "panel", "temporary", "batten", "cleat", "slab", "aldrop", "blockboard", "flush"),
+    "flat.main_door_shutter_fixing_temporary_21": ("shutter", "leaf", "hinge", "hung", "plywood", "batten", "cleat", "blockboard"),
+    "flat.internal_door_shutter_fixing_with_hardware_22": ("shutter", "leaf", "hinge", "hung", "latch", "plywood", "batten", "cleat", "aldrop", "blockboard"),
     "flat.false_ceiling_boxing_24": _FALSE_CEILING_PROOF,
     "flat.electrical_wiring_23": ("conduit", "box", "wire", "cable", "fan hook", "mcb", "chase"),
     "flat.gypsum_41": _WALL_FINISH_PROOF + ("board joint", "screw head", "jointing", "tape", "joint compound"),

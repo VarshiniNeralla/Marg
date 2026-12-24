@@ -13,12 +13,12 @@ import { PanoramaView } from './PanoramaView';
  * shows again, and the viewer comes back by itself when the card returns).
  */
 export default function PanoramaTile({
-  source, thumb, near, label, defaultLive = false, showHint = false,
-}: { source: PanoramaSource; thumb: string | null; near: boolean; label: string; defaultLive?: boolean; showHint?: boolean }) {
+  source, thumb, near, label, defaultLive = false, showHint = false, focusView,
+}: { source: PanoramaSource; thumb: string | null; near: boolean; label: string; defaultLive?: boolean; showHint?: boolean; focusView?: string }) {
   const [live, setLive] = useState(defaultLive);
 
   if (live) {
-    return <PanoramaView source={source} mounted={near} showHint={showHint} poster={thumb} />;
+    return <PanoramaView source={source} mounted={near} showHint={showHint} poster={thumb} focusView={focusView} />;
   }
 
   return (

@@ -82,6 +82,7 @@ from app.services.construction_progress_providers.window_verifier import (
     apply_window_verdict,
     view_confirms_window,
 )
+from app.services.construction_progress_providers import surface_verifiers as sv
 from app.services.construction_progress_providers.evidence_selection import (
     MAX_EVIDENCE,
     Observation,
@@ -1477,6 +1478,101 @@ class VllmConstructionProgressProvider(ConstructionProgressProvider):
         door = parsed.get(DOOR_FRAMES_ID)
         if door is not None and (door.get("completion_pct") or 0) > 0:
             parsed[DOOR_FRAMES_ID] = await self._verify_door_frames(capture, door, views)
+        parsed = await self._verify_surfaces(capture, parsed, views)
+        return parsed
+
+    async def _confirm_leaves(
+        self,
+        capture: CaptureRef,
+        subset: list[tuple[ViewSpec, bytes]],
+        results: list[tuple[str, dict[str, Any] | None]],
+    ) -> list[tuple[str, dict[str, Any] | None]]:
+        """Look again, zoomed in, at each doorway the first check called a fitted leaf.
+
+        In a full view a small doorway is easily misread (a dark far wall with a lit window looks like a glazed door).
+        A claim only survives when the zoomed look sees the slab itself and its hinges or edge gap. If that look finds no
+        slab the doorway counts as an open frame; if it cannot be made the doorway is left out as unclear.
+        """
+        by_name = {spec.name: b for spec, b in subset}
+
+        async def _one(name: str, raw: dict[str, Any] | None) -> tuple[str, dict[str, Any] | None]:
+            claims = sv.leaf_claims(raw)
+            if not claims:
+                return name, raw
+            new_class: dict[int, str] = {}
+            for index, box in claims:
+                crop = sv.crop_for_confirm(by_name[name], box) if box else None
+                if crop is None:
+                    new_class[index] = "unclear"
+                    continue
+                payload: dict[str, Any] = {
+                    "model": self._model,
+                    "messages": [{
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": sv.CONFIRM_LEAF_PROMPT},
+                            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(crop).decode("ascii")}},
+                        ],
+                    }],
+                    "temperature": 0,
+                    "max_tokens": 400,
+                    "response_format": {"type": "json_object"},
+                }
+                try:
+                    answer = await self._chat_completion(
+                        payload, log_label=f"construction-progress capture={capture.capture_id} leaf-confirm={name}#{index}",
+                    )
+                except Exception as exc:
+                    logger.warning("[construction-progress] leaf confirm failed capture={} view={}: {}", capture.capture_id, name, exc)
+                    new_class[index] = "unclear"
+                    continue
+                if not sv.leaf_confirmed(answer):
+                    new_class[index] = "open_frame"
+            return name, sv.downgrade_leaves(raw, new_class) if new_class else raw
+
+        return list(await asyncio.gather(*[_one(n, r) for n, r in results]))
+
+    async def _verify_surfaces(
+        self,
+        capture: CaptureRef,
+        parsed: dict[str, dict[str, Any]],
+        views: list[tuple[ViewSpec, bytes]],
+    ) -> dict[str, dict[str, Any]]:
+        """Second look at shutters, dado, flooring, screed and punning (see surface_verifiers).
+
+        One forced-choice check per kind per capture (shared by the activities of that kind). Percent, sentence and
+        evidence views all come from the checks; a check that cannot run leaves the reading unknown.
+        """
+        kinds: dict[str, list[str]] = {}
+        for aid, entry in parsed.items():
+            kind = sv.KIND_BY_ACTIVITY.get(aid)
+            if kind and (entry.get("completion_pct") or 0) > 0:
+                kinds.setdefault(kind, []).append(aid)
+        if not kinds:
+            return parsed
+
+        def _views_for(kind: str) -> list[tuple[ViewSpec, bytes]]:
+            if kind in (sv.FLOOR, sv.SCREED, sv.WATERPROOF):
+                return [(s_, b) for s_, b in views if s_.name == "floor"]
+            if kind == sv.PUNNING_CEILING:
+                return [(s_, b) for s_, b in views if s_.name == "ceiling"]
+            return [(s_, b) for s_, b in views if s_.name.startswith("wall_")]
+
+        async def _run(kind: str) -> tuple[str, sv.Verdict]:
+            subset = _views_for(kind)
+            if not subset:
+                return kind, sv.Verdict(None, verified=False)
+            results = await self._classify_views(
+                capture, subset, parsed[kinds[kind][0]], prompt=sv.PROMPTS[kind],
+                max_views=sv.MAX_VIEWS[kind], label=kind, all_views=True,
+            )
+            if kind == sv.SHUTTERS:
+                results = await self._confirm_leaves(capture, subset, results)
+            return kind, sv.evaluate(kind, results)
+
+        for kind, verdict in await asyncio.gather(*[_run(k) for k in kinds]):
+            for aid in kinds[kind]:
+                parsed[aid] = sv.apply_verdict(parsed[aid], verdict, kind)
         return parsed
 
     async def _classify_views(
@@ -1488,12 +1584,14 @@ class VllmConstructionProgressProvider(ConstructionProgressProvider):
         prompt: str,
         max_views: int,
         label: str,
+        all_views: bool = False,
     ) -> list[tuple[str, dict[str, Any] | None]]:
         """Ask the forced-choice question about each cited view on its own (the group's views if none cited).
+        With all_views, every view given is checked, cited or not: a wall the first pass left out must still count.
         Returns (view name, model JSON), or (view name, None) when that call failed."""
         by_name = {spec.name: b for spec, b in views}
         cited = [v for v in (entry.get("views") or []) if v in by_name]
-        names = (cited or [spec.name for spec, _ in views])[:max_views]
+        names = ([spec.name for spec, _ in views] if all_views else (cited or [spec.name for spec, _ in views]))[:max_views]
 
         async def _one(name: str) -> tuple[str, dict[str, Any] | None]:
             b64 = base64.b64encode(by_name[name]).decode("ascii")
