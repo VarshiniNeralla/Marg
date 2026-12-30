@@ -24,6 +24,15 @@ describe('flatOptionsForProject', () => {
     expect(flatOptionsForProject('My Home Vipina')).not.toContain('Clubhouse');
   });
 
+  it('offers Flat 01 to 08 to Kohinoor users only', () => {
+    expect(flatOptionsForProject('Kohinoor Project', 'Admin@KohinoorPune.com')).toEqual([
+      'Flat 01', 'Flat 02', 'Flat 03', 'Flat 04', 'Flat 05', 'Flat 06', 'Flat 07', 'Flat 08', 'Common Area',
+    ]);
+    for (const email of ['a@myhomeconstructions.com', 'a@kohinoorpune.com.evil.com', '', undefined]) {
+      expect(flatOptionsForProject('Kohinoor Project', email)).toEqual([...PREDEF_FLAT_OPTIONS]);
+    }
+  });
+
   it('every Vipina flat offers the normal flat room list and Common Area keeps its own', () => {
     expect(roomOptionsForFlat('Flat 10')).toEqual(roomOptionsForFlat('Flat 01'));
     expect(roomOptionsForFlat('Common Area')).not.toEqual(roomOptionsForFlat('Flat 01'));

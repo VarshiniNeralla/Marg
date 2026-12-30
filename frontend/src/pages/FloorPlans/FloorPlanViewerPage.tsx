@@ -192,8 +192,8 @@ export default function FloorPlanViewerPage() {
   const backDest   = returnTo ?? (pinsOnly ? (isEngineer ? '/my-captures' : '/captures') : `/floor-plans?project=${projectId}&tower=${towerId}`);
 
   const project    = useWorkflowStore(s => s.projects.find(p => p.id === projectId));
-  // Flat choices for the Label dialog: 4 flats for most projects, 10 for My Home Vipina.
-  const flatOptions = useMemo(() => flatOptionsForProject(project?.name), [project?.name]);
+  // Flat choices for the Label dialog: 4 flats for most projects, 10 for My Home Vipina, 8 for Kohinoor.
+  const flatOptions = useMemo(() => flatOptionsForProject(project?.name, user?.email), [project?.name, user?.email]);
   const tower      = useWorkflowStore(s => s.towers.find(t => t.id === towerId));
   const towers     = useWorkflowStore(s => s.towers);
   const floors     = useWorkflowStore(s => s.floors);
