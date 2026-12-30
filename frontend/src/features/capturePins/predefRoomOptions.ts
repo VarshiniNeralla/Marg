@@ -15,13 +15,24 @@ const FLATS_PER_FLOOR_BY_PROJECT: { match: RegExp; flats: number; clubhouse?: bo
   { match: /apas/i, flats: 6, clubhouse: true }, // My Home Apas: 6 flats per floor, and a clubhouse with its own space list
 ];
 
+/**
+ * Organizations whose floors have more flats than the standard four, whatever the project is called. Matched on the
+ * signed-in e-mail domain, which is what selects the tenant on the server.
+ */
+const FLATS_PER_FLOOR_BY_EMAIL_DOMAIN: { domain: string; flats: number; clubhouse?: boolean }[] = [
+  { domain: 'kohinoorpune.com', flats: 8 }, // Kohinoor: 8 flats per floor
+];
+
 /** The area name for the clubhouse in the Flat / Area list. */
 export const CLUBHOUSE_AREA = 'Clubhouse';
 
 /** Flat choices for the "Label capture point" dialog of a project: Flat 01..N, Common Area, then Clubhouse where it has one. */
-export function flatOptionsForProject(projectName?: string | null): string[] {
-  const rule = FLATS_PER_FLOOR_BY_PROJECT.find(r => r.match.test(projectName ?? ''));
-  if (!rule) return [...PREDEF_FLAT_OPTIONS];
+export function flatOptionsForProject(projectName?: string | null, userEmail?: string | null): string[] {
+  const domain = (userEmail ?? '').trim().toLowerCase().split('@')[1];
+  const rule =
+    FLATS_PER_FLOOR_BY_PROJECT.find(r => r.match.test(projectName ?? ''))
+    ?? FLATS_PER_FLOOR_BY_EMAIL_DOMAIN.find(r => r.domain === domain);
+  if (!rule)return [...PREDEF_FLAT_OPTIONS];
   const flats = Array.from({ length: rule.flats }, (_, i) => `Flat ${String(i + 1).padStart(2, '0')}`);
   return [...flats, 'Common Area', ...(rule.clubhouse ? [CLUBHOUSE_AREA] : [])];
 }
