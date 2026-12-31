@@ -10,6 +10,7 @@ from typing import Any
 from loguru import logger
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
+from app.core.report_owner import own_reports, report_owner
 from app.core.config import Settings, get_settings
 from app.services.image_fetch import download_image, resize_if_needed, validate_image_url
 from app.services.llm_usage_context import capture_usage
@@ -33,6 +34,13 @@ _JOB_STATUS_FAILED = "failed"
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _own_report_filter(owner: str | None) -> dict[str, Any]:
+    """Limits a manager to their reports. Reports made before owners were recorded count for whoever asked for them."""
+    if owner is None:
+        return {}
+    return {"$or": [{"owner_id": owner}, {"owner_id": None, "requested_by": owner}]}
 
 
 def _sanitize_text(value: str, *, max_len: int = _MAX_FIELD_LEN) -> str:
@@ -97,6 +105,7 @@ class AIProgressService:
                 "org_id": org_id,
                 "before_timeline_id": before_timeline_id,
                 "after_timeline_id": after_timeline_id,
+                "owner_id": report_owner(),
             }
         )
 
@@ -143,6 +152,7 @@ class AIProgressService:
                 "org_id": org_id,
                 "before_timeline_id": before_timeline_id,
                 "after_timeline_id": after_timeline_id,
+                "owner_id": report_owner(),
             },
             {"$set": metadata},
         )
@@ -274,6 +284,7 @@ class AIProgressService:
                 "org_id": org_id,
                 "before_timeline_id": before_timeline_id,
                 "after_timeline_id": after_timeline_id,
+                "owner_id": report_owner(),
                 "status": {"$in": [_JOB_STATUS_PENDING, _JOB_STATUS_PROCESSING]},
             },
             sort=[("created_at", -1)],
@@ -305,6 +316,7 @@ class AIProgressService:
             ),
             "before_timeline_id": before_timeline_id,
             "after_timeline_id": after_timeline_id,
+            "owner_id": report_owner(),
             "before_image": before_url,
             "after_image": after_url,
             "status": _JOB_STATUS_PENDING,
@@ -330,7 +342,9 @@ class AIProgressService:
         }
 
     async def get_job(self, org_id: str, job_id: str) -> dict[str, Any] | None:
-        return await self._db[_COLLECTION_JOBS].find_one({"_id": job_id, "org_id": org_id})
+        return await self._db[_COLLECTION_JOBS].find_one(
+            own_reports({"_id": job_id, "org_id": org_id}, "owner_id")
+        )
 
     async def purge_for_timeline(self, org_id: str, timeline_id: str) -> int:
         """
@@ -416,6 +430,10 @@ class AIProgressService:
         if before_timeline_id and after_timeline_id:
             query["before_timeline_id"] = _sanitize_text(before_timeline_id, max_len=64)
             query["after_timeline_id"] = _sanitize_text(after_timeline_id, max_len=64)
+
+        owner = report_owner()
+        if owner is not None:
+            query.update(_own_report_filter(owner))
 
         # Fetch a wider window so we can drop orphans (deleted captures) and
         # still fill `limit` results. Orphans are deleted eagerly.
@@ -529,7 +547,7 @@ class AIProgressService:
 
         oid = ObjectId(report_id) if ObjectId.is_valid(report_id) else report_id
         doc = await self._db[_COLLECTION_CACHE].find_one(
-            {"_id": oid, "org_id": org_id, "saved": True},
+            {"_id": oid, "org_id": org_id, "saved": True, **_own_report_filter(report_owner())},
         )
         if not doc:
             return None
@@ -559,7 +577,9 @@ class AIProgressService:
         from bson import ObjectId
 
         oid = ObjectId(report_id) if ObjectId.is_valid(report_id) else report_id
-        doc = await self._db[_COLLECTION_CACHE].find_one({"_id": oid, "org_id": org_id})
+        doc = await self._db[_COLLECTION_CACHE].find_one(
+            {"_id": oid, "org_id": org_id, **_own_report_filter(report_owner())}
+        )
         if not doc or not doc.get("analysis"):
             raise ValueError("Report not found")
         if accessible_project_ids is not None and str(doc.get("project_id") or "") not in accessible_project_ids:
@@ -758,6 +778,7 @@ class AIProgressService:
                     "org_id": job["org_id"],
                     "before_timeline_id": job["before_timeline_id"],
                     "after_timeline_id": job["after_timeline_id"],
+                    "owner_id": job.get("owner_id"),
                 },
                 {"$set": cache_doc, "$setOnInsert": {"saved": False}},
                 upsert=True,

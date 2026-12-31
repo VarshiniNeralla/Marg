@@ -62,9 +62,13 @@ async def test_admin_sees_every_background_analysis_in_their_org_and_none_from_o
 @pytest.mark.asyncio
 async def test_manager_sees_only_floors_of_the_assigned_project(client, world):
     token = make_access_token(MANAGER_ID, ORG_ID, role="manager")
+    await world.construction_progress_analyze_jobs.insert_many([
+        {**_job("mine", "fA"), "analyzedBy": MANAGER_ID}, {**_job("mine-b", "fB"), "analyzedBy": MANAGER_ID},
+    ])
     resp = await client.get(URL, headers=auth_headers(token))
     assert resp.status_code == 200
-    assert sorted(j["jobId"] for j in resp.json()["data"]) == ["job-a"]  # p2 is not assigned: hidden
+    # job-a was started by the admin and p2 is not assigned: only the manager's own run on p1 shows
+    assert sorted(j["jobId"] for j in resp.json()["data"]) == ["mine"]
 
 
 @pytest.mark.asyncio

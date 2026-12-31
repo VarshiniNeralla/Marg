@@ -20,6 +20,7 @@ from loguru import logger
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.core.exceptions import AppException, BadRequestException, NotFoundException
+from app.core.report_owner import own_reports
 from app.services.construction_progress_analyze_job_service import (
     COLLECTION_NOTIFICATIONS,
     JOB_STATUS_COMPLETED,
@@ -103,7 +104,7 @@ class ConstructionProgressProjectJobService:
         query: dict[str, Any] = {"orgId": org_id, "projectId": project_id, "state": {"$in": list(_ACTIVE_STATES)}}
         if job_id:
             query["_id"] = job_id
-        doc = await self._db[COLLECTION_PROJECT_JOBS].find_one(query, sort=[("createdAt", -1)])
+        doc = await self._db[COLLECTION_PROJECT_JOBS].find_one(own_reports(query), sort=[("createdAt", -1)])
         if not doc:
             raise AppException(
                 status_code=409,
@@ -249,7 +250,7 @@ class ConstructionProgressProjectJobService:
         await self._fail_stale_jobs(org_id, project_id)
         if job_id:
             doc = await self._db[COLLECTION_PROJECT_JOBS].find_one(
-                {"_id": job_id, "orgId": org_id, "projectId": project_id}
+                own_reports({"_id": job_id, "orgId": org_id, "projectId": project_id})
             )
         else:
             doc = await self._active_doc(org_id, project_id) or await self._latest_doc(org_id, project_id)
@@ -268,13 +269,13 @@ class ConstructionProgressProjectJobService:
 
         cutoff = _utcnow() - finished_within
         docs = await self._db[COLLECTION_PROJECT_JOBS].find(
-            {
+            own_reports({
                 "orgId": org_id,
                 "$or": [
                     {"state": {"$in": list(_ACTIVE_STATES)}},
                     {"finishedAt": {"$gte": cutoff}, "state": {"$ne": STATE_CANCELLED}},
                 ],
-            }
+            })
         ).sort("createdAt", -1).to_list(length=limit)
 
         out = []
@@ -287,13 +288,13 @@ class ConstructionProgressProjectJobService:
 
     async def _active_doc(self, org_id: str, project_id: str) -> Optional[dict[str, Any]]:
         return await self._db[COLLECTION_PROJECT_JOBS].find_one(
-            {"orgId": org_id, "projectId": project_id, "state": {"$in": list(_ACTIVE_STATES)}},
+            own_reports({"orgId": org_id, "projectId": project_id, "state": {"$in": list(_ACTIVE_STATES)}}),
             sort=[("createdAt", -1)],
         )
 
     async def _latest_doc(self, org_id: str, project_id: str) -> Optional[dict[str, Any]]:
         return await self._db[COLLECTION_PROJECT_JOBS].find_one(
-            {"orgId": org_id, "projectId": project_id}, sort=[("createdAt", -1)],
+            own_reports({"orgId": org_id, "projectId": project_id}), sort=[("createdAt", -1)],
         )
 
     # ── Running ───────────────────────────────────────────────────────────

@@ -21,6 +21,7 @@ from bson import ObjectId
 from loguru import logger
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
+from app.core.report_owner import own_reports
 from app.services.construction_progress_service import ConstructionProgressService
 
 COLLECTION_JOBS = "construction_progress_analyze_jobs"
@@ -91,6 +92,7 @@ class ConstructionProgressAnalyzeJobService:
             {
                 "orgId": org_id,
                 "floorId": floor_id,
+                "analyzedBy": analyzed_by,
                 "status": {"$in": list(_ACTIVE_STATUSES)},
             },
             sort=[("createdAt", -1)],
@@ -176,7 +178,7 @@ class ConstructionProgressAnalyzeJobService:
 
         cutoff = _utcnow() - finished_within
         docs = await self._db[COLLECTION_JOBS].find(
-            {
+            own_reports({
                 "orgId": org_id,
                 "runInBackground": True,
                 "cancelled": {"$ne": True},
@@ -184,7 +186,7 @@ class ConstructionProgressAnalyzeJobService:
                     {"status": {"$in": list(_ACTIVE_STATUSES)}},
                     {"completedAt": {"$gte": cutoff}},
                 ],
-            }
+            })
         ).sort("createdAt", -1).to_list(length=limit)
 
         names = await self._user_names([d.get("analyzedBy") for d in docs])
@@ -232,7 +234,7 @@ class ConstructionProgressAnalyzeJobService:
         """Switch a job that is already running in the foreground to background mode
         ("Continue in background"). If it has already finished, notify straight away."""
         doc = await self._db[COLLECTION_JOBS].find_one(
-            {"_id": job_id, "orgId": org_id, "floorId": floor_id},
+            own_reports({"_id": job_id, "orgId": org_id, "floorId": floor_id}),
         )
         if not doc:
             return None
@@ -271,7 +273,7 @@ class ConstructionProgressAnalyzeJobService:
             self._dispatch(job_id)
 
     async def get_job(self, *, org_id: str, job_id: str) -> Optional[dict[str, Any]]:
-        doc = await self._db[COLLECTION_JOBS].find_one({"_id": job_id, "orgId": org_id})
+        doc = await self._db[COLLECTION_JOBS].find_one(own_reports({"_id": job_id, "orgId": org_id}))
         return _serialize_job(doc) if doc else None
 
     async def get_active_job_for_floor(
@@ -279,11 +281,11 @@ class ConstructionProgressAnalyzeJobService:
     ) -> Optional[dict[str, Any]]:
         await self._fail_stale_jobs(org_id=org_id, floor_id=floor_id)
         doc = await self._db[COLLECTION_JOBS].find_one(
-            {
+            own_reports({
                 "orgId": org_id,
                 "floorId": floor_id,
                 "status": {"$in": list(_ACTIVE_STATUSES)},
-            },
+            }),
             sort=[("createdAt", -1)],
         )
         return _serialize_job(doc) if doc else None
@@ -306,7 +308,7 @@ class ConstructionProgressAnalyzeJobService:
         """Stop a running floor analysis: cancels the task (so the model calls stop) and records it as
         stopped. Returns None if the job is not active (already finished or never existed)."""
         doc = await self._db[COLLECTION_JOBS].find_one(
-            {"_id": job_id, "orgId": org_id, "floorId": floor_id, "status": {"$in": list(_ACTIVE_STATUSES)}}
+            own_reports({"_id": job_id, "orgId": org_id, "floorId": floor_id, "status": {"$in": list(_ACTIVE_STATUSES)}})
         )
         if not doc:
             return None

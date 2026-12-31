@@ -9,7 +9,11 @@ import {
   AddAPhotoRounded, HistoryRounded, CloseRounded,
   CameraAltRounded, VisibilityRounded, VisibilityOffRounded,
   AddCircleOutlineRounded, RemoveCircleOutlineRounded,
+  Rotate90DegreesCwRounded,
 } from '@mui/icons-material';
+import {
+  loadPlanRotation, nextRotation, savePlanRotation, toPlanPoint, type PlanRotation,
+} from '@/utils/planRotation';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuthStore, isFieldEngineer } from '@store/authStore';
 import { useWorkflowStore } from '@store/workflowStore';
@@ -431,8 +435,9 @@ function NumberedMapPinSvg({
 /** Classic green map pin — shown on the active/selected capture point so
  *  engineers can see clearly "we are capturing here". Tip sits on (x,y). */
 function GreenTargetPin({
-  x, y, label,
+  x, y, label, rotation = 0,
 }: {
+  rotation?: number;
   x: number;
   y: number;
   label?: string;
@@ -443,7 +448,8 @@ function GreenTargetPin({
         position: 'absolute',
         left: `${x}%`,
         top: `${y}%`,
-        transform: 'translate(-50%, -100%)',
+        transform: `rotate(${-rotation}deg) translate(-50%, -100%)`,
+        transformOrigin: '0 0',
         zIndex: 12,
         pointerEvents: 'none',
       }}
@@ -516,7 +522,10 @@ function WorkflowFloorPinMarkerImpl({
   onPinClick,
   onPinActivate,
   plainDots = false,
+  rotation = 0,
 }: {
+  /** How far the plan is turned; the marker is turned back so numbers read upright. */
+  rotation?: number;
   pin: RenderPin;
   /** Recapture mode: every point is a plain dot, no numbers or badges. */
   plainDots?: boolean;
@@ -570,7 +579,8 @@ function WorkflowFloorPinMarkerImpl({
         left: `${pin.x}%`,
         top: `${pin.y}%`,
         // Numbered teardrop: tip on the point. Empty dots: center on the point.
-        transform: showNumberedPin && !highlighted ? 'translate(-50%, -100%)' : 'translate(-50%, -50%)',
+        transform: `rotate(${-rotation}deg) ${showNumberedPin && !highlighted ? 'translate(-50%, -100%)' : 'translate(-50%, -50%)'}`,
+        transformOrigin: '0 0',
         zIndex: selected || highlighted || showNumberedPin ? 8 : 5,
         pointerEvents: 'none',
       }}
@@ -764,6 +774,14 @@ function FloorPlanWithPin({
   const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
   const longPressFiredRef = useRef(false);
 
+  // Rotation is view only: taps are turned back into the drawing's own percentages before anything is saved.
+  const rotationPlanId = floorPlan ? String((floorPlan as any).id ?? '') : '';
+  const [rotationState, setRotationState] = useState<{ id: string; value: PlanRotation }>({ id: '', value: 0 });
+  const rotation = rotationState.id === rotationPlanId ? rotationState.value : loadPlanRotation(rotationPlanId);
+  const rotationRef = useRef<PlanRotation>(rotation);
+  useLayoutEffect(() => { rotationRef.current = rotation; }, [rotation]);
+  const quarterTurned = rotation === 90 || rotation === 270;
+
   function clientToPlanPercent(clientX: number, clientY: number): { x: number; y: number } | null {
     const wrap = imgWrapRef.current;
     if (!wrap) return null;
@@ -772,7 +790,7 @@ function FloorPlanWithPin({
     const x = ((clientX - rect.left) / rect.width) * 100;
     const y = ((clientY - rect.top) / rect.height) * 100;
     if (x < 0 || y < 0 || x > 100 || y > 100) return null;
-    return { x, y };
+    return toPlanPoint({ x, y }, { w: 100, h: 100 }, rotationRef.current);
   }
 
   function cancelLongPress() {
@@ -819,8 +837,9 @@ function FloorPlanWithPin({
     // offsetWidth/offsetHeight are LAYOUT sizes, unaffected by the CSS transform, so they are the image's natural
     // size at any moment (the old getBoundingClientRect()/scale maths read a half-animated size mid-transition,
     // which made the clamp wobble). Then apply the TARGET scale s.
-    const scaledW = wrap.offsetWidth * s;
-    const scaledH = wrap.offsetHeight * s;
+    const turned = rotationRef.current === 90 || rotationRef.current === 270;
+    const scaledW = (turned ? wrap.offsetHeight : wrap.offsetWidth) * s;
+    const scaledH = (turned ? wrap.offsetWidth : wrap.offsetHeight) * s;
     // Keep at least 80px of the plan on screen on each axis.
     const margin = 80;
     const maxX = Math.max(0, (scaledW - cw) / 2 + (cw / 2 - margin));
@@ -858,6 +877,13 @@ function FloorPlanWithPin({
   }, [clampOffset, applyView]);
 
   const resetView = useCallback(() => { applyView(1, 0, 0, true); }, [applyView]);
+  const rotatePlan = () => {
+    if (!rotationPlanId) return;
+    const value = nextRotation(rotation);
+    savePlanRotation(rotationPlanId, value);
+    setRotationState({ id: rotationPlanId, value });
+    applyView(1, 0, 0, false);
+  };
 
   // ── Ctrl/⌘ + scroll wheel zoom (desktop), zooming toward the cursor ───────
   useEffect(() => {
@@ -925,14 +951,8 @@ function FloorPlanWithPin({
     // Long-press already placed + captured this exact press — don't also
     // fire the ordinary tap-to-place-pending-pin behavior for the same click.
     if (longPressFiredRef.current) { longPressFiredRef.current = false; return; }
-    const wrap = imgWrapRef.current;
-    if (!wrap) return;
-    const rect = wrap.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) return;
-    const x = ((e.clientX - rect.left) / rect.width) * 100;
-    const y = ((e.clientY - rect.top) / rect.height) * 100;
-    if (x < 0 || y < 0 || x > 100 || y > 100) return;
-    onPinPlace(x, y);
+    const pos = clientToPlanPercent(e.clientX, e.clientY);
+    if (pos) onPinPlace(pos.x, pos.y);
   }
 
   // ── Touch handlers (pan, pinch-zoom, double-tap zoom, tap-to-place) ─────
@@ -1063,15 +1083,9 @@ function FloorPlanWithPin({
     if ((e.target as Element).closest?.('[data-pin-id]')) return;
     if (e.changedTouches.length !== 1) return;
 
-    const wrap = imgWrapRef.current;
-    if (!wrap) return;
-    const rect = wrap.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) return;
     const t = e.changedTouches[0];
-    const x = ((t.clientX - rect.left) / rect.width) * 100;
-    const y = ((t.clientY - rect.top) / rect.height) * 100;
-    if (x < 0 || y < 0 || x > 100 || y > 100) return;
-    onPinPlace(x, y);
+    const pos = clientToPlanPercent(t.clientX, t.clientY);
+    if (pos) onPinPlace(pos.x, pos.y);
   }
 
   const imageUrl = floorPlan
@@ -1089,6 +1103,7 @@ function FloorPlanWithPin({
         { icon: <ZoomInRounded sx={{ fontSize: 15 }} />, fn: () => zoom(1), title: 'Zoom in' },
         { icon: <ZoomOutRounded sx={{ fontSize: 15 }} />, fn: () => zoom(-1), title: 'Zoom out' },
         { icon: <CenterFocusStrongRounded sx={{ fontSize: 15 }} />, fn: resetView, title: 'Fit to screen' },
+        { icon: <Rotate90DegreesCwRounded sx={{ fontSize: 15 }} />, fn: rotatePlan, title: 'Rotate floor plan' },
         // Make the capture points themselves bigger or smaller (the plan's zoom is not touched).
         {
           icon: <AddCircleOutlineRounded sx={{ fontSize: 15 }} />,
@@ -1235,17 +1250,18 @@ function FloorPlanWithPin({
           }}
         >
           {imageUrl ? (
-            <Box ref={imgWrapRef} sx={{ position: 'relative', display: 'inline-block', lineHeight: 0 }}>
+            <Box ref={imgWrapRef} style={{ transform: rotation ? `rotate(${rotation}deg)` : undefined }} sx={{ position: 'relative', display: 'inline-block', lineHeight: 0, flexShrink: 0 }}>
               <Box component="img" src={imageUrl} alt="Floor plan" draggable={false}
                 sx={{
                   display: 'block',
                   width: 'auto',
                   height: 'auto',
                   // Capture mode: use more of the tablet viewport (was leaving large dark gutters).
-                  maxWidth: isCaptureModeUI
+                  // Turned a quarter, the picture's width is what stands vertically on screen, so the limits swap.
+                  [quarterTurned ? 'maxHeight' : 'maxWidth']: isCaptureModeUI
                     ? { xs: '96vw', sm: '97vw', md: '98vw' }
                     : { xs: '92vw', sm: '94vw' },
-                  maxHeight: isCaptureModeUI
+                  [quarterTurned ? 'maxWidth' : 'maxHeight']: isCaptureModeUI
                     ? { xs: '56vh', sm: '80vh', md: '84vh' }
                     : { xs: '48vh', sm: '72vh', md: '76vh' },
                 }}
@@ -1271,12 +1287,14 @@ function FloorPlanWithPin({
                   onPinClick={onPinClick}
                   onPinActivate={onPinActivate}
                   plainDots={plainDots}
+                  rotation={rotation}
                 />
               ))}
 
               {/* Green target pin — selected / active / pending free-place */}
               {targetPos && (
                 <GreenTargetPin
+                  rotation={rotation}
                   x={targetPos.x}
                   y={targetPos.y}
                   label={targetLabel}

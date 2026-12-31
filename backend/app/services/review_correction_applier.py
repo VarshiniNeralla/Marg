@@ -65,8 +65,14 @@ class ReviewCorrectionApplier:
         self._db = db
         self._room_maps = RoomMapService(db)
 
-    async def apply_from_review_doc(self, doc: dict[str, Any]) -> dict[str, Any]:
-        """Apply pin + activity corrections encoded in one review document."""
+    async def apply_from_review_doc(
+        self, doc: dict[str, Any], *, target_owner: str | None = None, activities: bool = True,
+    ) -> dict[str, Any]:
+        """Apply pin + activity corrections encoded in one review document.
+
+        Activity corrections go to the reports of one person: ``target_owner`` when given, else whoever ran the
+        report that was reviewed. ``activities=False`` applies only the pin verdicts.
+        """
         org_id = str(doc.get("orgId") or doc.get("org_id") or "")
         floor_id = str(doc.get("floorId") or doc.get("floor_id") or "")
         flat_name = str(doc.get("flatName") or doc.get("flat_name") or "")
@@ -112,7 +118,8 @@ class ReviewCorrectionApplier:
             flat_name=flat_name,
             room_name=activity_room,
             snapshot_id=snapshot_id,
-            corrections=doc.get("activityCorrections") or [],
+            corrections=(doc.get("activityCorrections") or []) if activities else [],
+            target_owner=target_owner,
             reviewed_by=str(doc.get("reviewedBy") or doc.get("reviewed_by") or ""),
             reviewed_at=doc.get("createdAt") or doc.get("created_at"),
         )
@@ -277,6 +284,7 @@ class ReviewCorrectionApplier:
         corrections: list[Any],
         reviewed_by: str = "",
         reviewed_at: Any = None,
+        target_owner: str | None = None,
     ) -> dict[str, Any]:
         usable = [c for c in corrections if isinstance(c, dict) and c.get("activityId")]
         if not usable:
@@ -284,8 +292,14 @@ class ReviewCorrectionApplier:
 
         # Always patch the LATEST floor snapshot so UI (which loads latest) reflects
         # corrections even when the review was filed against an older analyze run.
+        # "Latest" means of the same person: one person's review never changes another's report.
+        if target_owner is None and snapshot_id:
+            target_owner = await self._snapshot_owner(org_id, snapshot_id)
+        latest_query: dict[str, Any] = {"orgId": org_id, "floorId": floor_id}
+        if target_owner:
+            latest_query["analyzedBy"] = target_owner
         snap = await self._db[_SNAPSHOTS].find_one(
-            {"orgId": org_id, "floorId": floor_id},
+            latest_query,
             sort=[("snapshotDate", -1)],
         )
         if not snap and snapshot_id:
@@ -500,7 +514,28 @@ class ReviewCorrectionApplier:
                 {"$set": {"heatmapPins": heatmap}},
             )
 
-    async def backfill_floor(self, *, org_id: str, floor_id: str) -> dict[str, Any]:
+    async def _snapshot_owner(self, org_id: str, snapshot_id: str) -> str | None:
+        from bson import ObjectId
+
+        keys: list[Any] = [snapshot_id]
+        if ObjectId.is_valid(snapshot_id):
+            keys.append(ObjectId(snapshot_id))
+        snap = await self._db[_SNAPSHOTS].find_one({"_id": {"$in": keys}, "orgId": org_id}, {"analyzedBy": 1})
+        return str((snap or {}).get("analyzedBy") or "") or None
+
+    async def _is_manager(self, user_id: str) -> bool:
+        from bson import ObjectId
+
+        keys: list[Any] = [user_id]
+        if ObjectId.is_valid(user_id):
+            keys.append(ObjectId(user_id))
+        user = await self._db["users"].find_one({"_id": {"$in": keys}}, {"role": 1})
+        return (user or {}).get("role") == "manager"
+
+    async def backfill_floor(self, *, org_id: str, floor_id: str, owner: str | None = None) -> dict[str, Any]:
+        """Re-apply reviews to the report just created by ``owner``. A manager's report takes only that manager's
+        activity corrections; an administrator's takes everyone's. Pin verdicts describe the shared pins, so all apply."""
+        manager_only = bool(owner) and await self._is_manager(str(owner))
         docs = await self._db[_REVIEWS].find({
             "orgId": org_id,
             "floorId": floor_id,
@@ -508,13 +543,16 @@ class ReviewCorrectionApplier:
         pin_apps = 0
         act_apps = 0
         for doc in docs:
-            result = await self.apply_from_review_doc(doc)
+            reviewer = str(doc.get("reviewedBy") or doc.get("reviewed_by") or "")
+            result = await self.apply_from_review_doc(
+                doc, target_owner=owner, activities=not manager_only or reviewer == str(owner),
+            )
             pin_apps += int((result.get("pins") or {}).get("appliedCount") or 0)
             act_apps += int((result.get("activities") or {}).get("updatedCount") or 0)
         # After pin moves, re-stamp pinNumbers + heatmap labels on the latest snapshot.
-        await self._refresh_room_pin_numbers(org_id=org_id, floor_id=floor_id)
+        await self._refresh_room_pin_numbers(org_id=org_id, floor_id=floor_id, owner=owner)
         latest = await self._db[_SNAPSHOTS].find_one(
-            {"orgId": org_id, "floorId": floor_id},
+            {"orgId": org_id, "floorId": floor_id, **({"analyzedBy": owner} if owner else {})},
             sort=[("snapshotDate", -1)],
         )
         if latest:
@@ -525,9 +563,9 @@ class ReviewCorrectionApplier:
             "activityPctUpdates": act_apps,
         }
 
-    async def _refresh_room_pin_numbers(self, *, org_id: str, floor_id: str) -> None:
+    async def _refresh_room_pin_numbers(self, *, org_id: str, floor_id: str, owner: str | None = None) -> None:
         snap = await self._db[_SNAPSHOTS].find_one(
-            {"orgId": org_id, "floorId": floor_id},
+            {"orgId": org_id, "floorId": floor_id, **({"analyzedBy": owner} if owner else {})},
             sort=[("snapshotDate", -1)],
         )
         if not snap:

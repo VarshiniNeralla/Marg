@@ -147,7 +147,7 @@ async def test_mark_background_is_scoped_to_org_and_floor(db, service):
 @pytest.mark.asyncio
 async def test_joining_a_running_job_in_background_mode_upgrades_it(db, service):
     first = await service.start_analyze(org_id=ORG, floor_id=FLOOR, analyzed_by=REQUESTER)
-    second = await service.start_analyze(org_id=ORG, floor_id=FLOOR, analyzed_by="someone-else", background=True)
+    second = await service.start_analyze(org_id=ORG, floor_id=FLOOR, analyzed_by=REQUESTER, background=True)
     assert second["jobId"] == first["jobId"] and second["runInBackground"] is True
     stored = await db[COLLECTION_JOBS].find_one({"_id": first["jobId"]})
     assert stored["runInBackground"] is True

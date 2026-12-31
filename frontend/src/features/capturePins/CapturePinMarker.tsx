@@ -6,6 +6,8 @@ interface CapturePinMarkerProps {
   pageW: number;
   pageH: number;
   scale: number;
+  /** How far the plan is turned; the point and its label are turned back so they read upright. */
+  rotation?: number;
   selected: boolean;
   /** When many pins are on screen, shrink further and hide labels unless selected. */
   dense?: boolean;
@@ -34,7 +36,7 @@ interface CapturePinMarkerProps {
  */
 function CapturePinMarkerImpl({
   pin, pageW, pageH, scale, selected, dense = false, annotationOnly = false,
-  showSequence = false, sequenceNumber, focus,
+  showSequence = false, sequenceNumber, focus, rotation = 0,
 }: CapturePinMarkerProps) {
   const cx = (pin.x / 100) * pageW;
   const cy = (pin.y / 100) * pageH;
@@ -75,6 +77,7 @@ function CapturePinMarkerImpl({
   return (
     <g
       data-capture-pin={pin.id}
+      transform={rotation ? `rotate(${-rotation} ${cx} ${cy})` : undefined}
       style={{ cursor: 'pointer', opacity: focus === 'dim' ? 0.2 : 1, transition: 'opacity 160ms' }}
     >
       {/* Invisible hit target — easier taps without making the visible dot huge */}
@@ -148,7 +151,7 @@ function CapturePinMarkerImpl({
  * out of the comparison; including it would defeat the memo.
  */
 const CapturePinMarker = React.memo(CapturePinMarkerImpl, (a, b) =>
-  a.pin === b.pin && a.pageW === b.pageW && a.pageH === b.pageH && a.scale === b.scale
+  a.pin === b.pin && a.pageW === b.pageW && a.pageH === b.pageH && a.scale === b.scale && a.rotation === b.rotation
   && a.selected === b.selected && a.dense === b.dense && a.annotationOnly === b.annotationOnly
   && a.showSequence === b.showSequence && a.sequenceNumber === b.sequenceNumber && a.focus === b.focus);
 

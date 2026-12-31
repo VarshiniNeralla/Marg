@@ -20,6 +20,8 @@ from typing import Any
 
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
+from app.core.report_owner import own_reports
+
 _COLLECTION = "construction_progress_reviews"
 _SNAPSHOTS = "construction_progress_snapshots"
 # backend/app/services/ → repo root
@@ -307,11 +309,11 @@ class ConstructionProgressReviewService:
             return ObjectId(v) if ObjectId.is_valid(v) else v
 
         oid = _oid(snapshot_id)
-        snap = await self._db[_SNAPSHOTS].find_one({"_id": oid, "orgId": org_id})
+        snap = await self._db[_SNAPSHOTS].find_one(own_reports({"_id": oid, "orgId": org_id}))
         if not snap:
             # Legacy docs may store a string id / alternate key.
             snap = await self._db[_SNAPSHOTS].find_one(
-                {
+                own_reports({
                     "orgId": org_id,
                     "$or": [
                         {"_id": snapshot_id},
@@ -319,14 +321,14 @@ class ConstructionProgressReviewService:
                         {"id": snapshot_id},
                         {"id": oid},
                     ],
-                }
+                })
             )
         if not snap:
             # Stale client snapshotId after re-analyze — use latest for this floor.
             floor_id = str(payload.get("floorId") or "").strip()
             if floor_id:
                 snap = await self._db[_SNAPSHOTS].find_one(
-                    {"orgId": org_id, "floorId": floor_id},
+                    own_reports({"orgId": org_id, "floorId": floor_id}),
                     sort=[("createdAt", -1), ("created_at", -1)],
                 )
                 if snap:
@@ -405,7 +407,7 @@ class ConstructionProgressReviewService:
             query["floorId"] = {"$in": list(floor_ids)}
         if snapshot_id:
             query["snapshotId"] = snapshot_id
-        cursor = self._db[_COLLECTION].find(query).sort("createdAt", -1)
+        cursor = self._db[_COLLECTION].find(own_reports(query, "reviewedBy")).sort("createdAt", -1)
         docs = await cursor.to_list(length=5_000)
         return [_serialize_review(d) for d in docs]
 
@@ -417,7 +419,7 @@ class ConstructionProgressReviewService:
             query["floorId"] = floor_id
         elif floor_ids is not None:
             query["floorId"] = {"$in": list(floor_ids)}
-        docs = await self._db[_COLLECTION].find(query).sort("createdAt", 1).to_list(length=20_000)
+        docs = await self._db[_COLLECTION].find(own_reports(query, "reviewedBy")).sort("createdAt", 1).to_list(length=20_000)
         return review_export_rows(docs)
 
     async def summary(
@@ -433,7 +435,7 @@ class ConstructionProgressReviewService:
             query["floorId"] = floor_id
         elif floor_ids is not None:
             query["floorId"] = {"$in": list(floor_ids)}
-        docs = await self._db[_COLLECTION].find(query).to_list(length=10_000)
+        docs = await self._db[_COLLECTION].find(own_reports(query, "reviewedBy")).to_list(length=10_000)
 
         groups: dict[tuple[str, Any], list[dict[str, Any]]] = {}
         for d in docs:

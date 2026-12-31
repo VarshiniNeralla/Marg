@@ -21,6 +21,7 @@ from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.services.construction_progress_providers.progress_aggregation import activity_pct
+from app.core.report_owner import own_reports
 from app.services.construction_progress_service import ConstructionProgressService, present_snapshot_doc
 
 _SNAPSHOT_COLLECTION = "construction_progress_snapshots"
@@ -496,7 +497,7 @@ class DrishtiContextService:
         if not floor_ids:
             return {}
         pipeline = [
-            {"$match": {"orgId": org_id, "floorId": {"$in": floor_ids}}},
+            {"$match": own_reports({"orgId": org_id, "floorId": {"$in": floor_ids}})},
             {"$sort": {"snapshotDate": -1}},
             {"$group": {"_id": "$floorId", "doc": {"$first": "$$ROOT"}}},
         ]
