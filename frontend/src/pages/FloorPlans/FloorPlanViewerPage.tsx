@@ -8,7 +8,11 @@ import {
   CloudOffRounded, KeyboardArrowDownRounded, AddLocationAltRounded, CheckRounded,
   PublishRounded, VisibilityRounded, VisibilityOffRounded, ContentCopyRounded, EditLocationAltRounded,
   DeleteOutlineRounded, MapRounded, CheckCircleRounded, RadioButtonUncheckedRounded,
+  Rotate90DegreesCwRounded,
 } from '@mui/icons-material';
+import {
+  loadPlanRotation, nextRotation, rotatedSize, savePlanRotation, svgRotation, toPlanPoint, toViewPoint, type PlanRotation,
+} from '@/utils/planRotation';
 import { useWorkflowStore, formatPublishFloorPlanTourMessage } from '@store/workflowStore';
 import { useAuthStore, isFieldEngineer, isManagerOrAdmin } from '@store/authStore';
 import { getFloorPlanByFloor, getFloorsByTower, getCapturePinsByFloorPlan } from '@store/workflowSelectors';
@@ -512,6 +516,21 @@ export default function FloorPlanViewerPage() {
   useEffect(() => { pinsHitRef.current = pins; }, [pins]);
   useEffect(() => { placeArmedRef.current = placeArmed; }, [placeArmed]);
 
+  /* ── rotation (view only) ───────────────────────────────────────────── */
+  const rotationPlanId = floorPlan?.id;
+  const [rotationState, setRotationState] = useState<{ id?: string; value: PlanRotation }>({ value: 0 });
+  const rotation = rotationState.id === rotationPlanId ? rotationState.value : loadPlanRotation(rotationPlanId);
+  const rotationRef = useRef<PlanRotation>(rotation);
+  useLayoutEffect(() => { rotationRef.current = rotation; }, [rotation]);
+  const rotatePlan = () => {
+    if (!rotationPlanId) return;
+    const value = nextRotation(rotation);
+    savePlanRotation(rotationPlanId, value);
+    setRotationState({ id: rotationPlanId, value });
+  };
+  // The plan's size as it appears on screen (width and height swap at 90 and 270 degrees).
+  const viewSize = useMemo(() => rotatedSize(pageSize, rotation), [pageSize, rotation]);
+
   /* ── container size tracking ────────────────────────────────────────── */
   useEffect(() => {
     const el = viewerRef.current;
@@ -534,8 +553,8 @@ export default function FloorPlanViewerPage() {
     // The floor plan occupies [ox, ox + pageSize.w*s] × [oy, oy + pageSize.h*s] in viewer px.
     // Keep at least 80px of the floor plan visible on each axis.
     const margin = 80;
-    const imgW = pageSize.w * s;
-    const imgH = pageSize.h * s;
+    const imgW = viewSize.w * s;
+    const imgH = viewSize.h * s;
     const minX = margin - imgW;
     const maxX = vw - margin;
     const minY = margin - imgH;
@@ -544,7 +563,7 @@ export default function FloorPlanViewerPage() {
       x: Math.min(maxX, Math.max(minX, ox)),
       y: Math.min(maxY, Math.max(minY, oy)),
     };
-  }, [pageSize]);
+  }, [pageSize, viewSize]);
 
   /* ── centerImage ────────────────────────────────────────────────────── */
   const centerImage = useCallback(() => {
@@ -553,12 +572,12 @@ export default function FloorPlanViewerPage() {
     const vw = el.clientWidth;
     const vh = el.clientHeight;
     if (!vw || !vh) return;
-    const s = Math.min(vw / pageSize.w, vh / pageSize.h) * 0.90;
-    const x = (vw - pageSize.w * s) / 2;
-    const y = (vh - pageSize.h * s) / 2;
+    const s = Math.min(vw / viewSize.w, vh / viewSize.h) * 0.90;
+    const x = (vw - viewSize.w * s) / 2;
+    const y = (vh - viewSize.h * s) / 2;
     setScale(s); setOffset({ x, y });
     scaleRef.current = s; offsetRef.current = { x, y };
-  }, [pageSize]);
+  }, [pageSize, viewSize]);
 
   /* re-center when pageSize arrives */
   useEffect(() => {
@@ -858,8 +877,9 @@ export default function FloorPlanViewerPage() {
       let bestId: string | null = null;
       let bestD = 22;
       for (const pin of pinsHitRef.current) {
-        const dx = (pin.x / 100) * ps.w * s + o.x - mx;
-        const dy = (pin.y / 100) * ps.h * s + o.y - my;
+        const at = toViewPoint({ x: (pin.x / 100) * ps.w, y: (pin.y / 100) * ps.h }, ps, rotationRef.current);
+        const dx = at.x * s + o.x - mx;
+        const dy = at.y * s + o.y - my;
         const d = Math.hypot(dx, dy);
         if (d < bestD) {
           bestD = d;
@@ -1116,8 +1136,12 @@ export default function FloorPlanViewerPage() {
     const my = clientY - rect.top;
     if (mx < 0 || my < 0 || mx > rect.width || my > rect.height) return false;
 
-    let pageX = (mx - offsetRef.current.x) / scaleRef.current;
-    let pageY = (my - offsetRef.current.y) / scaleRef.current;
+    // Where the tap is on screen, turned back into the drawing's own coordinates.
+    let { x: pageX, y: pageY } = toPlanPoint(
+      { x: (mx - offsetRef.current.x) / scaleRef.current, y: (my - offsetRef.current.y) / scaleRef.current },
+      pageSize,
+      rotationRef.current,
+    );
     // Letterboxed fit-to-screen leaves a grey margin around the drawing.
     // Clamp onto the page so a tap on that margin still places a point.
     const pad = Math.max(pageSize.w, pageSize.h) * 0.08;
@@ -1305,6 +1329,7 @@ export default function FloorPlanViewerPage() {
           style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', display: 'block', overflow: 'visible', cursor: (captureMode || annotateMode || canAnnotate || canUsePins) ? 'crosshair' : undefined }}
           preserveAspectRatio="none"
         >
+          <g id="layer-plan" transform={svgRotation(pageSize, rotation)}>
           {/* Layer 0: Floor plan image (PDF.js canvas or PNG/JPG) */}
           {/* Soft sheet shadow from two plain layered rects. A blur filter on a page-sized rect was re-rasterised
               on every pan/zoom frame (flicker and stutter), so it is drawn without a filter. */}
@@ -1360,6 +1385,7 @@ export default function FloorPlanViewerPage() {
                       fill={sel ? '#fff' : sc.stroke}
                       pointerEvents="none"
                       fontFamily="Inter, system-ui, sans-serif"
+                      transform={rotation ? `rotate(${-rotation} ${rx + rw / 2} ${ry + rh / 2})` : undefined}
                     >{room.number}</text>
                     <text
                       x={rx + rw / 2} y={ry + rh / 2 + fs1 * 0.9}
@@ -1368,6 +1394,7 @@ export default function FloorPlanViewerPage() {
                       fill={sel ? 'rgba(255,255,255,0.8)' : '#64748b'}
                       pointerEvents="none"
                       fontFamily="Inter, system-ui, sans-serif"
+                      transform={rotation ? `rotate(${-rotation} ${rx + rw / 2} ${ry + rh / 2})` : undefined}
                     >{room.type}</text>
                   </g>
                 );
@@ -1385,6 +1412,7 @@ export default function FloorPlanViewerPage() {
                   pageW={pageSize.w}
                   pageH={pageSize.h}
                   scale={scale}
+                  rotation={rotation}
                   selected={selectedPinId === pin.id}
                   dense={pins.length >= 36}
                   annotationOnly={annotateMode}
@@ -1405,7 +1433,7 @@ export default function FloorPlanViewerPage() {
 
           {/* The spot just tapped, shown before it is saved so the exact position is clear */}
           {floorPlan && pendingAnnotate && !editingPinId && (
-            <PendingPinMarker x={pendingAnnotate.x} y={pendingAnnotate.y} pageW={pageSize.w} pageH={pageSize.h} scale={scale} />
+            <PendingPinMarker x={pendingAnnotate.x} y={pendingAnnotate.y} pageW={pageSize.w} pageH={pageSize.h} scale={scale} rotation={rotation} />
           )}
 
           {/* Layer 3: AI defect markers — future */}
@@ -1413,6 +1441,7 @@ export default function FloorPlanViewerPage() {
 
           {/* Layer 4: Measurements — future */}
           {/* <g id="layer-measurements"> ... </g> */}
+          </g>
 
           {/* Layer 5: Navigation paths — future */}
           {/* <g id="layer-nav-paths"> ... </g> */}
@@ -1536,6 +1565,7 @@ export default function FloorPlanViewerPage() {
           scaleRef.current = n; offsetRef.current = clamped; setScale(n); setOffset(clamped);
         }}><ZoomOutRounded sx={{ fontSize: isMobile ? 15 : 17 }} /></CtrlBtn>
         <CtrlBtn title="Fit to screen" small={isMobile} onClick={centerImage}><CenterFocusStrongRounded sx={{ fontSize: isMobile ? 15 : 17 }} /></CtrlBtn>
+        <CtrlBtn title="Rotate floor plan" small={isMobile} onClick={rotatePlan}><Rotate90DegreesCwRounded sx={{ fontSize: isMobile ? 15 : 17 }} /></CtrlBtn>
         <CtrlBtn title={fullscreen ? 'Exit fullscreen (Esc)' : 'Fullscreen'} small={isMobile} onClick={() => setFullscreen(f => !f)}>
           {fullscreen ? <FullscreenExitRounded sx={{ fontSize: isMobile ? 15 : 17 }} /> : <FullscreenRounded sx={{ fontSize: isMobile ? 15 : 17 }} />}
         </CtrlBtn>

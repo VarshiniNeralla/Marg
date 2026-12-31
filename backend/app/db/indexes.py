@@ -249,13 +249,20 @@ async def create_indexes(db: AsyncIOMotorDatabase) -> None:
     )
 
     # ── progress_analyses (AI timeline comparison cache) ─────────────────────
+    # One report per photo pair AND owner: each manager keeps their own; administrators share one.
+    try:
+        if "progress_analysis_cache" in await db.progress_analyses.index_information():
+            await db.progress_analyses.drop_index("progress_analysis_cache")
+    except Exception as exc:
+        logger.warning(f"Could not drop the old progress_analyses index: {exc}")
     await db.progress_analyses.create_index(
         [
             ("org_id", ASCENDING),
             ("before_timeline_id", ASCENDING),
             ("after_timeline_id", ASCENDING),
+            ("owner_id", ASCENDING),
         ],
-        name="progress_analysis_cache",
+        name="progress_analysis_cache_owner",
         unique=True,
     )
     await db.progress_analyses.create_index(

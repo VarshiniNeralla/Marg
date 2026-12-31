@@ -4,6 +4,7 @@ from typing import Annotated, Optional
 from fastapi import Cookie, Depends, Header, Path, Request
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
+from app.core.report_owner import set_report_owner
 from app.core.exceptions import ForbiddenException, UnauthorizedException
 from app.core.security import decode_access_token
 from app.core import tenancy
@@ -179,6 +180,7 @@ async def get_org_context(
     current_user: Annotated[UserDocument, Depends(get_current_user)],
 ) -> OrgContext:
     """Extracts OrgContext from the resolved user. Use as a Depends() shorthand."""
+    set_report_owner(current_user.role, current_user.id)
     return OrgContext(
         user_id=current_user.id,
         org_id=str(current_user.org_id),

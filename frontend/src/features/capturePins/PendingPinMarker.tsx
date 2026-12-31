@@ -8,6 +8,8 @@ interface PendingPinMarkerProps {
   pageH: number;
   /** Viewer zoom: the marker keeps a constant size on screen whatever the zoom. */
   scale: number;
+  /** How far the plan is turned; the marker is turned back so the pin stays upright. */
+  rotation?: number;
 }
 
 /**
@@ -15,7 +17,7 @@ interface PendingPinMarkerProps {
  * crosshair on the exact point, so the position is unmistakable. It disappears when the point is saved (the normal blue
  * point takes its place) or cancelled. Purely visual: it takes no taps and saves nothing.
  */
-export default function PendingPinMarker({ x, y, pageW, pageH, scale }: PendingPinMarkerProps) {
+export default function PendingPinMarker({ x, y, pageW, pageH, scale, rotation = 0 }: PendingPinMarkerProps) {
   const cx = (x / 100) * pageW;
   const cy = (y / 100) * pageH;
   const s = 1 / Math.max(scale, 0.05);      // one screen pixel in page units
@@ -25,7 +27,7 @@ export default function PendingPinMarker({ x, y, pageW, pageH, scale }: PendingP
   const pinW = 22 * s;
 
   return (
-    <g data-pending-pin="true" style={{ pointerEvents: 'none' }}>
+    <g data-pending-pin="true" style={{ pointerEvents: 'none' }} transform={rotation ? `rotate(${-rotation} ${cx} ${cy})` : undefined}>
       <circle cx={cx} cy={cy} r={ringR} fill="rgba(249,115,22,0.18)" stroke="#f97316" strokeWidth={2 * s}>
         <animate attributeName="r" values={`${ringR * 0.7};${ringR * 1.25};${ringR * 0.7}`} dur="1.4s" repeatCount="indefinite" />
         <animate attributeName="opacity" values="1;0.35;1" dur="1.4s" repeatCount="indefinite" />

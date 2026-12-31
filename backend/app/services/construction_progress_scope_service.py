@@ -218,23 +218,28 @@ class ConstructionProgressScopeService:
         (nothing was assessed for the new ones).
         """
         try:
-            latest = await self._db[_SNAPSHOTS].find_one(
-                {"orgId": org_id, "floorId": floor_id}, sort=[("snapshotDate", -1)],
-            )
-            if not latest:
-                return
-            effective = latest.get("activityScope")
-            effective_set = set(effective) if isinstance(effective, list) else set(CORE_IDS)
-            analysed = latest.get("analysedActivityScope")
-            analysed_set = set(analysed) if isinstance(analysed, list) else effective_set
-            update: dict[str, Any] = {
-                "scopeChangedSinceAnalysis": set(new_ids) != analysed_set,
-                "updatedAt": _utcnow(),
-            }
-            if not isinstance(analysed, list):
-                update["analysedActivityScope"] = sorted(analysed_set)
-            if set(new_ids) <= analysed_set:
-                update["activityScope"] = list(new_ids)
-            await self._db[_SNAPSHOTS].update_one({"_id": latest["_id"]}, {"$set": update})
+            newest: dict[str, dict[str, Any]] = {}
+            async for doc in self._db[_SNAPSHOTS].find(
+                {"orgId": org_id, "floorId": floor_id},
+                {"analyzedBy": 1, "activityScope": 1, "analysedActivityScope": 1},
+            ).sort("snapshotDate", -1):
+                newest.setdefault(str(doc.get("analyzedBy") or ""), doc)
+            for latest in newest.values():
+                await self._flag_snapshot(latest, new_ids)
         except Exception as exc:  # a flag problem must never fail the scope save
             logger.warning("[cp-scope] could not flag snapshot floor={}: {!r}", floor_id, exc)
+
+    async def _flag_snapshot(self, latest: dict[str, Any], new_ids: list[str]) -> None:
+        effective = latest.get("activityScope")
+        effective_set = set(effective) if isinstance(effective, list) else set(CORE_IDS)
+        analysed = latest.get("analysedActivityScope")
+        analysed_set = set(analysed) if isinstance(analysed, list) else effective_set
+        update: dict[str, Any] = {
+            "scopeChangedSinceAnalysis": set(new_ids) != analysed_set,
+            "updatedAt": _utcnow(),
+        }
+        if not isinstance(analysed, list):
+            update["analysedActivityScope"] = sorted(analysed_set)
+        if set(new_ids) <= analysed_set:
+            update["activityScope"] = list(new_ids)
+        await self._db[_SNAPSHOTS].update_one({"_id": latest["_id"]}, {"$set": update})

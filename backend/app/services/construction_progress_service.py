@@ -14,6 +14,7 @@ from typing import Any, Iterable
 from loguru import logger
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
+from app.core.report_owner import own_reports
 from app.services.construction_progress_providers import (
     CORE_ACTIVITIES,
     COMPLETE_THRESHOLD,
@@ -1720,7 +1721,7 @@ class ConstructionProgressService:
         try:
             from app.services.review_correction_applier import ReviewCorrectionApplier
             applied = await ReviewCorrectionApplier(self._db).backfill_floor(
-                org_id=org_id, floor_id=floor_id,
+                org_id=org_id, floor_id=floor_id, owner=analyzed_by,
             )
             logger.info("Re-applied review corrections after analyze: {}", applied)
             # Reload so API response includes human-corrected flatProgress.
@@ -1736,11 +1737,11 @@ class ConstructionProgressService:
     async def get_latest_snapshot(self, org_id: str, floor_id: str) -> dict[str, Any] | None:
         # Prefer exact floorId; also accept legacy docs that stored id under floor_id.
         doc = await self._db[_COLLECTION].find_one(
-            {"orgId": org_id, "floorId": floor_id}, sort=[("snapshotDate", -1)]
+            own_reports({"orgId": org_id, "floorId": floor_id}), sort=[("snapshotDate", -1)]
         )
         if not doc:
             doc = await self._db[_COLLECTION].find_one(
-                {"orgId": org_id, "floor_id": floor_id}, sort=[("snapshotDate", -1)]
+                own_reports({"orgId": org_id, "floor_id": floor_id}), sort=[("snapshotDate", -1)]
             )
         if not doc:
             return None
@@ -1854,7 +1855,7 @@ class ConstructionProgressService:
         # Latest snapshot per floor via a single aggregation instead of N finds.
         latest_by_floor: dict[str, dict[str, Any]] = {}
         pipeline = [
-            {"$match": {"orgId": org_id}},
+            {"$match": own_reports({"orgId": org_id})},
             {"$sort": {"snapshotDate": -1}},
             {"$group": {"_id": "$floorId", "doc": {"$first": "$$ROOT"}}},
         ]
@@ -1969,7 +1970,7 @@ class ConstructionProgressService:
 
     async def get_timeline(self, org_id: str, floor_id: str) -> list[dict[str, Any]]:
         docs = await self._db[_COLLECTION].find(
-            {"orgId": org_id, "floorId": floor_id}
+            own_reports({"orgId": org_id, "floorId": floor_id})
         ).sort("snapshotDate", 1).to_list(length=1000)
         return [
             {
@@ -1986,8 +1987,8 @@ class ConstructionProgressService:
         def _oid(v: str):
             return ObjectId(v) if ObjectId.is_valid(v) else v
 
-        before = await self._db[_COLLECTION].find_one({"_id": _oid(from_id), "orgId": org_id, "floorId": floor_id})
-        after = await self._db[_COLLECTION].find_one({"_id": _oid(to_id), "orgId": org_id, "floorId": floor_id})
+        before = await self._db[_COLLECTION].find_one(own_reports({"_id": _oid(from_id), "orgId": org_id, "floorId": floor_id}))
+        after = await self._db[_COLLECTION].find_one(own_reports({"_id": _oid(to_id), "orgId": org_id, "floorId": floor_id}))
         if not before or not after:
             raise ValueError("Snapshot not found")
 
@@ -2007,7 +2008,7 @@ class ConstructionProgressService:
 
     async def get_heatmap(self, org_id: str, floor_id: str) -> list[dict[str, Any]]:
         latest = await self._db[_COLLECTION].find_one(
-            {"orgId": org_id, "floorId": floor_id}, sort=[("snapshotDate", -1)]
+            own_reports({"orgId": org_id, "floorId": floor_id}), sort=[("snapshotDate", -1)]
         )
         return (latest or {}).get("roomHeatmap", [])
 
