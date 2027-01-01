@@ -2,6 +2,7 @@ import {
   buildIstWeekBuckets, captureActivity, captureTrend, computeInsights, coverageGaps, fmtNum, fmtPct,
   projectBreakdown, recentCaptures, scopeAnalytics, toMs, tourTrend,
 } from '@/utils/analyticsStats';
+import { useAnalyticsRecords } from './useAnalyticsRecords';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -309,13 +310,13 @@ export default function AnalyticsPage() {
   const towers = useWorkflowStore(s => s.towers);
   const floors = useWorkflowStore(s => s.floors);
   const tours = useWorkflowStore(s => s.tours);
-  const floorPlans = useWorkflowStore(s => s.floorPlans);
-  const captures = useWorkflowStore(s => s.captures);
-  const pins = useWorkflowStore(s => s.capturePins);
   const snapshotStatus = useWorkflowStore(s => s.apiSnapshotStatus);
-  const snapshotError = useWorkflowStore(s => s.apiSnapshotError);
+  const workspaceError = useWorkflowStore(s => s.apiSnapshotError);
   const retryApiSnapshot = useWorkflowStore(s => s.retryApiSnapshot);
-  const storeLoading = snapshotStatus === 'loading' || snapshotStatus === 'idle';
+  const counted = useAnalyticsRecords();
+  const { floorPlans, captures, pins } = counted;
+  const snapshotError = workspaceError || counted.error;
+  const storeLoading = snapshotStatus === 'loading' || snapshotStatus === 'idle' || counted.loading;
 
   const [projectId, setProjectId] = useState('all');
   const [progressFloors, setProgressFloors] = useState<FloorSummary[]>([]);
@@ -468,7 +469,7 @@ export default function AnalyticsPage() {
             <Tooltip title="Reload progress figures">
               <IconButton
                 aria-label="Refresh analytics"
-                onClick={() => { setReloadKey(k => k + 1); retryApiSnapshot(); }}
+                onClick={() => { setReloadKey(k => k + 1); counted.reload(); retryApiSnapshot(); }}
                 sx={{ border: `1.5px solid ${colors.borderLight}`, borderRadius: '10px', backgroundColor: colors.card }}
               >
                 <RefreshRounded sx={{ fontSize: 18 }} />
@@ -480,7 +481,7 @@ export default function AnalyticsPage() {
 
       {snapshotError && (
         <Alert severity="error" sx={{ mb: 2, borderRadius: '12px' }}
-          action={<Button color="inherit" size="small" onClick={() => retryApiSnapshot()} sx={{ textTransform: 'none', fontWeight: 600 }}>Retry</Button>}>
+          action={<Button color="inherit" size="small" onClick={() => { if (workspaceError) retryApiSnapshot(); else counted.reload(); }} sx={{ textTransform: 'none', fontWeight: 600 }}>Retry</Button>}>
           Could not load the latest workspace data, so some numbers below may be out of date or empty. {snapshotError}
         </Alert>
       )}

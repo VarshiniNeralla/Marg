@@ -1,3 +1,4 @@
+import ProjectDataGate from '@shared/components/ProjectLoading/ProjectDataGate';
 import BrandLogo from '@/shared/components/BrandLogo';
 import React, { useEffect, useState } from 'react';
 import ConfirmDialog from '@shared/components/ConfirmDialog/ConfirmDialog';
@@ -513,7 +514,7 @@ export default function DashboardLayout() {
             '@keyframes pageFadeIn': { from: { opacity: 0, transform: 'translateY(6px)' }, to: { opacity: 1, transform: 'translateY(0)' } },
           }}
         >
-          <Outlet />
+          <ProjectDataGate><Outlet /></ProjectDataGate>
         </Box>
       </Box>
 

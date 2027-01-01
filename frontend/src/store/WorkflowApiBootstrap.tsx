@@ -7,6 +7,7 @@ import { useFavoriteToursStore } from './favoriteToursStore';
 import { filterOwnCaptures, filterOwnTours } from '@/utils/captureOwnership';
 import { flushWriteQueue } from './writeQueue';
 import { flushFileUploadQueue, reconcileStitchedCaptureMedia } from './fileUploadQueue';
+import { hydrateCore, isCoreSnapshot, loadProjectsWithWaitingWork, resetWorkspaceLoads, setFullMode } from './workspaceLoad';
 
 /**
  * Scopes captures / pins / floor plans / tours to an engineer's assigned projects
@@ -63,6 +64,7 @@ export default function WorkflowApiBootstrap() {
     if (!isAuthenticated || !user) {
       loadedKeyRef.current = null;
       requestGenRef.current += 1;
+      resetWorkspaceLoads();
       return;
     }
 
@@ -73,6 +75,8 @@ export default function WorkflowApiBootstrap() {
     loadedKeyRef.current = loadKey;
     const gen = ++requestGenRef.current;
 
+    // Every login and retry starts over: what was opened before is read again when it is opened next.
+    resetWorkspaceLoads();
     setApiSnapshotStatus('loading');
     setApiSnapshotError(null);
 
@@ -81,14 +85,29 @@ export default function WorkflowApiBootstrap() {
 
     void useFavoriteToursStore.getState().syncFromServer(user.id);
 
-    workflowApiService
-      .snapshot()
+    const isEngineer = user.role === 'field_engineer';
+    // Admins and managers get the lists and totals; a project's records follow when it is opened (workspaceLoad.ts).
+    // Engineers get their complete assigned projects, because they go on working without a connection.
+    const request: Promise<Partial<WorkflowDataState>> = isEngineer
+      ? workflowApiService.snapshot(assignedIds)
+      : workflowApiService.snapshotCore();
+    request
       .then(data => {
         if (gen !== requestGenRef.current) return; // stale response after logout/re-login
+        if (!isEngineer && isCoreSnapshot(data)) {
+          hydrateCore(data);
+          setApiSnapshotError(null);
+          setApiSnapshotStatus('ready');
+          flushWriteQueue();
+          flushFileUploadQueue();
+          void loadProjectsWithWaitingWork();
+          return;
+        }
+        setFullMode();
         const scoped = assignedIds.length
           ? scopeSnapshotToProjects(data, assignedIds)
           : data;
-        const payload = user.role === 'field_engineer'
+        const payload = isEngineer
           ? {
               ...scoped,
               captures: filterOwnCaptures(scoped.captures ?? [], user),

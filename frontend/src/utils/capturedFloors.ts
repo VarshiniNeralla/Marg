@@ -62,7 +62,12 @@ export function groupCapturedFloors(captures: readonly CaptureLike[]): CapturedF
     }
   }
   const rows = [...groups.values()].map(({ row, days }) => ({ ...row, visitCount: days.size }));
-  return rows.sort((a, b) =>
+  return sortCapturedFloors(rows);
+}
+
+/** Reading order: project, tower, then floors from the top down. */
+export function sortCapturedFloors(rows: readonly CapturedFloorRow[]): CapturedFloorRow[] {
+  return [...rows].sort((a, b) =>
     a.projectName.localeCompare(b.projectName)
     || compareTowers(a.towerName, b.towerName)
     || floorRank(b.floorLabel) - floorRank(a.floorLabel)

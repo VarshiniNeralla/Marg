@@ -12,8 +12,35 @@ import type {
   MockTower,
 } from '@/data/mockData';
 import type { WfCapturePin, WfFlat, WfFloor, WfRoom } from '@store/workflowStore';
+import type { CapturedFloorRow } from '@/utils/capturedFloors';
 
 type Snapshot = Omit<WorkflowDataState, 'uidCounter' | 'users'>;
+
+/** Stored under two spellings with the same value; a project load sends the first (TWIN_FIELDS in workspace_snapshot.py). */
+const TWIN_FIELDS = [
+  ['mediaAssets', 'media_assets'], ['thumbnailUrl', 'thumbnail_url'], ['previewUrl', 'preview_url'],
+  ['processedPanoramaUrl', 'processed_panorama_url'], ['originalUrl', 'original_url'],
+  ['originalFileUrl', 'original_file_url'], ['fileUrl', 'file_url'], ['rawPdfUrl', 'raw_pdf_url'],
+  ['panoramaUrls', 'panorama_urls'],
+] as const;
+
+export function restoreTwins(record: object): void {
+  const r = record as Record<string, unknown>;
+  for (const [a, b] of TWIN_FIELDS) if (a in r && !(b in r)) r[b] = r[a];
+  if (Array.isArray(r.mediaAssets)) for (const asset of r.mediaAssets) if (asset && typeof asset === 'object') restoreTwins(asset);
+}
+
+/** Ready-made totals, so the overview never needs the records behind them. */
+export interface WorkspaceStats {
+  projects: Record<string, {
+    captures: number; capturesLast7Days: number; inReview: number; processed: number;
+    /** Cards in the Capture Gallery: one per point (its latest photo), plus photos on no point. */
+    galleryCards: number; rooms: number; pins: number;
+  }>;
+  capturedFloors: CapturedFloorRow[];
+  /** Highest number used in any id of the organization; new ids are numbered above it. */
+  maxIdSuffix: number;
+}
 
 async function getData<T>(request: Promise<{ data: ApiResponse<T> }>): Promise<T> {
   const { data } = await request;
@@ -77,8 +104,28 @@ export const workflowApiService = {
     await apiClient.post(`/recovered-photos/${encodeURIComponent(photoId)}/dismiss`);
   },
 
-  async snapshot(): Promise<Partial<WorkflowDataState>> {
-    return getData<Snapshot>(apiClient.get('/workflow/snapshot'));
+  /** The complete workspace. `projectIds` leaves out the points and plans of other projects (field engineers). */
+  async snapshot(projectIds?: string[]): Promise<Partial<WorkflowDataState>> {
+    const params = projectIds?.length ? { project_ids: projectIds.join(',') } : undefined;
+    return getData<Snapshot>(apiClient.get('/workflow/snapshot', { params }));
+  },
+
+  /** Projects, towers, floors, walkthrough titles and totals. An older server answers with everything and no `stats`. */
+  async snapshotCore(): Promise<Partial<WorkflowDataState> & { stats?: WorkspaceStats }> {
+    const params = { scope: 'core', tz_offset: -new Date().getTimezoneOffset() };
+    return getData(apiClient.get('/workflow/snapshot', { params }));
+  },
+
+  /** Rooms, captures, points, plans and complete walkthroughs of one project. */
+  async snapshotProject(projectId: string): Promise<Partial<WorkflowDataState>> {
+    const data = await getData<Snapshot>(apiClient.get('/workflow/snapshot', { params: { scope: 'project', project_id: projectId } }));
+    for (const list of [data.captures, data.tours, data.floorPlans]) for (const r of list ?? []) restoreTwins(r);
+    return data;
+  },
+
+  /** The few capture, point and plan fields the Analytics page counts, for every project. */
+  async snapshotAnalytics(): Promise<Pick<WorkflowDataState, 'captures' | 'floorPlans' | 'capturePins'>> {
+    return getData(apiClient.get('/workflow/snapshot', { params: { scope: 'analytics' } }));
   },
 
   async createProject(project: MockProject): Promise<MockProject> {

@@ -11,6 +11,7 @@ import {
 import type { UploadedFileResponse } from '@/services/uploadService';
 import { STORE_VERSION, WORKFLOW_STORE_KEY } from './persistence';
 import { createDebouncedJsonStorage } from './safeStorage';
+import { keepForNextVisit } from './localOnlyRecords';
 import { isUnconfirmedCapturedPin, isUnconfirmedPlacedPin, markServerSeen, pinClientAgeMs } from './pinSync';
 import { isSamePlace } from '@/utils/pinDuplicates';
 import { addTombstones, tombstoneMap, tombstoneSet, clearTombstones } from './tombstones';
@@ -458,7 +459,7 @@ interface WorkflowState {
     pinsCopied: number;
   }>;
   /** Re-read the server's data and merge it in (after a bulk operation, whatever its outcome). */
-  resyncFromServer: () => Promise<void>;
+  resyncFromServer: (projectId?: string) => Promise<void>;
   setFloorPlanPinsVisible: (floorPlanId: string, visible: boolean) => void;
   /** `capturedAtMs` = when the photo was TAKEN (queue time); it, not the upload time, orders the pin numbers. */
   attachCaptureToPin: (pinId: string, fileCount: number, mediaAssets?: UploadedFileResponse[], capturedAtMs?: number) => string;
@@ -592,10 +593,13 @@ function ensureFlatHierarchy(data: Partial<WorkflowDataState>): WorkflowDataStat
     });
   }
 
+  const flatIds = new Set(flats.map(f => f.id));
+  const firstFlatOfFloor = new Map<string, (typeof flats)[number]>();
+  for (const f of flats) if (!firstFlatOfFloor.has(f.floorId)) firstFlatOfFloor.set(f.floorId, f);
   const rooms = (data.rooms ?? seed.rooms).map(room => {
     const existing = room as WfRoom;
-    if (existing.flatId && flats.some(flat => flat.id === existing.flatId)) return existing;
-    const flat = flats.find(f => f.floorId === existing.floorId);
+    if (existing.flatId && flatIds.has(existing.flatId)) return existing;
+    const flat = firstFlatOfFloor.get(existing.floorId);
     return { ...existing, flatId: flat?.id ?? defaultFlatId(existing.floorId) };
   });
 
@@ -706,7 +710,7 @@ export function newCaptureId(counterId: string): string {
   return `c-${rand}-${n}`;
 }
 
-function highestIdSuffix(data: Partial<WorkflowDataState>): number {
+export function highestIdSuffix(data: Partial<WorkflowDataState>): number {
   const collections: Array<{ id: string }[] | undefined> = [
     data.projects, data.towers, data.floors, data.flats, data.rooms,
     data.captures, data.tours, data.floorPlans, data.capturePins, data.defects,
@@ -775,6 +779,43 @@ function pushAudit(
     auditLogs: [auditLog, ...s.auditLogs],
   }));
   mirrorApi('createAuditLog', [auditLog]);
+}
+
+/** The data fields of the store (no actions), without what would only waste browser storage. */
+function pickData(s: WorkflowDataState): WorkflowDataState {
+  return {
+    projects: s.projects,
+    towers: s.towers,
+    floors: s.floors,
+    flats: s.flats,
+    rooms: s.rooms,
+    captures: s.captures,
+    tours: s.tours,
+    floorPlans: s.floorPlans,
+    capturePins: s.capturePins,
+    defects: s.defects,
+    // Cap unbounded, low-value collections to a recent window so they can't grow without limit and blow the quota.
+    notifications: s.notifications.slice(0, 100),
+    auditLogs: s.auditLogs.slice(0, 200),
+    users: s.users,
+    uidCounter: s.uidCounter,
+  };
+}
+
+/** What is kept in the browser between visits. */
+function storedCopy(s: WorkflowDataState): WorkflowDataState {
+  // A field engineer's own floors are kept whole as long as they fit, because they work without a connection.
+  const engineer = useAuthStore.getState().user?.role === 'field_engineer';
+  const data = engineer ? pickData(s) : keepForNextVisit(pickData(s));
+  return {
+    ...data,
+    // Strip the heavy per-capture mediaAssets arrays: the main cause of quota overflow, refilled on load. The
+    // denormalized top-level URLs are kept, so the viewer's fallback rendering still works offline.
+    captures: data.captures.map(c => {
+      const { mediaAssets: _ma, media_assets: _ms, ...rest } = c as MockCapture & { mediaAssets?: unknown; media_assets?: unknown };
+      return rest as MockCapture;
+    }),
+  };
 }
 
 export const useWorkflowStore = create<WorkflowState>()(
@@ -2274,10 +2315,15 @@ export const useWorkflowStore = create<WorkflowState>()(
     return copied;
   },
 
-  async resyncFromServer() {
+  async resyncFromServer(projectId) {
     // Re-read what the server really has and merge it in. Used after a long operation whose reply may never have
     // reached the browser (the server finishes the work even when the connection is cut).
     try {
+      const { resyncLoaded, useWorkspaceLoadStore } = await import('./workspaceLoad');
+      if (useWorkspaceLoadStore.getState().mode === 'onDemand') {
+        await resyncLoaded(projectId ? [projectId] : undefined);
+        return;
+      }
       const { workflowApiService } = await import('@/services/workflowApiService');
       get().hydrateFromApi(await workflowApiService.snapshot());
     } catch (err) {
@@ -2383,7 +2429,7 @@ export const useWorkflowStore = create<WorkflowState>()(
     }
 
     // Whatever happened, show what the server really holds.
-    await get().resyncFromServer();
+    await get().resyncFromServer(target?.projectId);
 
     if (failure) {
       const e = failure as { message?: string };
@@ -2462,7 +2508,7 @@ export const useWorkflowStore = create<WorkflowState>()(
       done += batch.length;
       onProgress?.(done, targetFloorIds.length);
     }
-    await get().resyncFromServer();
+    await get().resyncFromServer(get().towers.find(t => t.id === get().floors.find(f => f.id === sourceFloorId)?.towerId)?.projectId);
     if (failure) {
       const e = failure as { message?: string };
       throw new Error(
@@ -2941,35 +2987,9 @@ export const useWorkflowStore = create<WorkflowState>()(
       name: WORKFLOW_STORE_KEY,
       version: STORE_VERSION.workflow,
       // Write-coalescing storage: the whole dataset used to be re-serialised and written on EVERY state change.
-      storage: createDebouncedJsonStorage<WorkflowDataState>(),
-      partialize: (s): WorkflowDataState => ({
-        projects: s.projects,
-        towers: s.towers,
-        floors: s.floors,
-        flats: s.flats,
-        rooms: s.rooms,
-        // Strip the heavy per-capture mediaAssets arrays before persisting —
-        // they are the main cause of localStorage quota overflow and are
-        // refilled from the API snapshot on load. The denormalized top-level
-        // URLs (processedPanoramaUrl/thumbnailUrl/originalFileUrl) are kept, so
-        // the viewer's fallback rendering still works offline.
-        captures: s.captures.map(c => {
-          const { mediaAssets: _ma, media_assets: _ms, ...rest } = c as MockCapture & {
-            mediaAssets?: unknown; media_assets?: unknown;
-          };
-          return rest as MockCapture;
-        }),
-        tours: s.tours,
-        floorPlans: s.floorPlans,
-        capturePins: s.capturePins,
-        defects: s.defects,
-        // Cap unbounded, low-value collections to a recent window so they can't
-        // grow without limit and blow the quota.
-        notifications: s.notifications.slice(0, 100),
-        auditLogs: s.auditLogs.slice(0, 200),
-        users: s.users,
-        uidCounter: s.uidCounter,
-      }),
+      storage: createDebouncedJsonStorage<WorkflowDataState>(400, { prepare: storedCopy, smaller: s => keepForNextVisit(pickData(s), 0) }),
+      // Cheap on purpose: it runs on every state change. What is stored is decided once per write (see storedCopy).
+      partialize: (s): WorkflowDataState => s,
       migrate: (persisted, version) => {
         const base = !isValidWorkflowData(persisted) || version === 0
           ? ensureFlatHierarchy({ ...buildInitialWorkflowData(), ...(isValidWorkflowData(persisted) ? persisted : {}) })

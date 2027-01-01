@@ -1,4 +1,8 @@
 import React, { useState, useMemo, useRef } from 'react';
+import ProjectLoading from '@shared/components/ProjectLoading/ProjectLoading';
+import { useProjectData } from '@shared/components/ProjectLoading/useProjectData';
+import { sumTotals, useWorkspaceTotals } from '@shared/components/ProjectLoading/useWorkspaceTotals';
+import { useWorkspaceLoadStore } from '@store/workspaceLoad';
 import { Link, useLocation } from 'react-router-dom';
 import { Box, Typography, InputBase, Menu, MenuItem, Pagination, useMediaQuery, useTheme } from '@mui/material';
 import { CameraAltRounded, ViewInArRounded, SearchRounded, KeyboardArrowDownRounded, CheckRounded, ArrowBackRounded, LayersRounded, MapRounded, DeleteOutlineRounded, DeleteSweepRounded, BusinessRounded, SortRounded, ArrowDownwardRounded, ArrowUpwardRounded } from '@mui/icons-material';
@@ -231,6 +235,13 @@ export default function CapturesPage() {
     return ids.length > 0 ? new Set(ids) : null;
   }, [isEngineerView, user?.assignedProjectIds]);
 
+  const data = useProjectData(projectId);
+  const totals = useWorkspaceTotals();
+  const photoTotals = useMemo(() => sumTotals(totals.byProject), [totals.byProject]);
+  const onDemand = useWorkspaceLoadStore(s => s.mode === 'onDemand');
+  const loads = useWorkspaceLoadStore(s => s.loads);
+  const stats = useWorkspaceLoadStore(s => s.stats);
+
   const PROJECTS_WITH_CAPTURES = useMemo(() => {
     const base = allProjects.filter(p => !p.archived);
     return assignedProjectIds ? base.filter(p => assignedProjectIds.has(p.id)) : base;
@@ -419,9 +430,17 @@ export default function CapturesPage() {
   const selectedTower = availableTowers.find(t => t.id === towerId);
   const selectedFloor = availableFloors.find(f => f.id === floorId);
   
-  const selectedCount = !projectId || projectId === 'all'
-    ? galleryCaptures.length
-    : galleryCaptures.filter(c => c.projectId === projectId).length;
+  // A project that has not been opened yet is counted by the server, by the same rule.
+  const galleryCountByProject = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const c of galleryCaptures) m.set(c.projectId, (m.get(c.projectId) ?? 0) + 1);
+    return m;
+  }, [galleryCaptures]);
+  const projectCount = (id: string) => (!onDemand || loads[id] === 'ready'
+    ? galleryCountByProject.get(id) ?? 0
+    : stats?.projects[id]?.galleryCards ?? 0);
+  const allCount = onDemand ? PROJECTS_WITH_CAPTURES.reduce((n, p) => n + projectCount(p.id), 0) : galleryCaptures.length;
+  const selectedCount = !projectId || projectId === 'all' ? allCount : projectCount(projectId);
 
   const towerCaptureCount = (id: string) => galleryCaptures.filter(c => {
     if (projectId && projectId !== 'all' && c.projectId !== projectId) return false;
@@ -484,7 +503,7 @@ export default function CapturesPage() {
           {isEngineerView ? 'Capture History' : 'Capture Gallery'}
         </Typography>
         <Typography sx={{ fontSize: '0.9375rem', color: P.muted }}>
-          {galleryCaptures.length} captures · {PROJECTS_WITH_CAPTURES.length} projects · {pendingCount} pending review
+          {allCount} captures · {PROJECTS_WITH_CAPTURES.length} projects · {onDemand ? photoTotals.inReview : pendingCount} pending review
         </Typography>
       </Box>
 
@@ -647,8 +666,8 @@ export default function CapturesPage() {
         transformOrigin={{ vertical: 'top', horizontal: 'left' }}
         slotProps={{ paper: { sx: locationFilterMenuPaperSx(280, colors.borderLight) } }}
       >
-        {[{ id: 'all', name: 'All projects', gradient: `linear-gradient(135deg, ${colors.textSubdued} 0%, ${colors.textMuted} 100%)`, count: galleryCaptures.length },
-          ...PROJECTS_WITH_CAPTURES.map(p => ({ id: p.id, name: p.name, gradient: p.gradient, count: galleryCaptures.filter(c => c.projectId === p.id).length }))]
+        {[{ id: 'all', name: 'All projects', gradient: `linear-gradient(135deg, ${colors.textSubdued} 0%, ${colors.textMuted} 100%)`, count: allCount },
+          ...PROJECTS_WITH_CAPTURES.map(p => ({ id: p.id, name: p.name, gradient: p.gradient, count: projectCount(p.id) }))]
           .map(opt => {
             const isActive = projectId === opt.id;
             return (
@@ -748,7 +767,14 @@ export default function CapturesPage() {
       </Menu>
 
       {/* ── Empty state ───────────────────────────────────────────────────── */}
-      {showUnassigned && canSeeUnassigned ? (
+      {projectId && !data.ready ? (
+        <ProjectLoading
+          title={data.error ? 'Could not load the photos' : selectedProject ? `Opening ${selectedProject.name}…` : 'Loading all projects…'}
+          detail={projectId === 'all' ? `${data.done} of ${data.total} projects ready` : `Getting ${(totals.byProject.get(projectId)?.captures ?? 0).toLocaleString('en-IN')} photos`}
+          progress={projectId === 'all' && data.total ? (data.done / data.total) * 100 : undefined}
+          gradient={selectedProject?.gradient} error={data.error} onRetry={data.retry}
+        />
+      ) : showUnassigned && canSeeUnassigned ? (
         <RecoveredPhotosView
           isAdmin={user?.role === 'admin' || user?.role === 'super_admin'}
           projectId={projectId}

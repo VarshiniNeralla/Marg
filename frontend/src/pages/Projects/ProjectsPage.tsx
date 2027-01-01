@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useWorkspaceTotals } from '@shared/components/ProjectLoading/useWorkspaceTotals';
 import { Box, Typography, Grid, Chip, Dialog, DialogTitle, DialogContent, DialogActions, Button as MuiButton, Tooltip, IconButton } from '@mui/material';
 import {
   DomainRounded, LayersRounded, MeetingRoomRounded, CameraAltRounded,
@@ -10,7 +11,6 @@ import { useWorkflowStore } from '@store/workflowStore';
 import { useAuthStore, isAdmin , getRoleLandingPath } from '@store/authStore';
 import { useSettingsStore } from '@store/settingsStore';
 import { resolveMediaUrl } from '@/config/env';
-import { getCapturesByProjectScope } from '@store/workflowSelectors';
 
 const statusConfig: Record<string, { label: string; color: string; bg: string }> = {
   active:  { label: 'Active',      color: colors.success,   bg: colors.successBg },
@@ -25,9 +25,7 @@ export default function ProjectsPage() {
   const allProjects = useWorkflowStore(s => s.projects);
   const towers = useWorkflowStore(s => s.towers);
   const floors = useWorkflowStore(s => s.floors);
-  const rooms = useWorkflowStore(s => s.rooms);
-  const captures = useWorkflowStore(s => s.captures);
-  const capturePins = useWorkflowStore(s => s.capturePins);
+  const totals = useWorkspaceTotals();
   const archiveProject = useWorkflowStore(s => s.archiveProject);
   const { user } = useAuthStore();
   const orgName = useSettingsStore(s => s.organization.name);
@@ -111,15 +109,11 @@ export default function ProjectsPage() {
           const status = statusConfig[project.status] ?? statusConfig.draft;
           const projectTowerIds = new Set(towers.filter(t => t.projectId === project.id).map(t => t.id));
           const projectFloors = floors.filter(f => projectTowerIds.has(f.towerId));
-          const projectFloorIds = new Set(projectFloors.map(f => f.id));
-          const projectRooms = rooms.filter(r => projectFloorIds.has(r.floorId));
-          const projectRoomIds = new Set(projectRooms.map(r => r.id));
-          const projectCaptures = getCapturesByProjectScope({ rooms, captures, capturePins }, project.id);
           const liveCounts = {
             towers: projectTowerIds.size,
             floors: projectFloors.length,
-            rooms: projectRooms.length,
-            captures: projectCaptures.length,
+            rooms: totals.byProject.get(project.id)?.rooms ?? 0,
+            captures: totals.byProject.get(project.id)?.captures ?? 0,
           };
           return (
             <Grid key={project.id} size={{ xs: 12, sm: 6 }}>

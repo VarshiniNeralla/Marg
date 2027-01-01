@@ -5,6 +5,7 @@ then drives the real endpoint functions / services against an in-memory Mongo.
 """
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -90,7 +91,7 @@ async def test_accessible_projects_manager_assigned_unassigned_admin(db):
 
 @pytest.mark.asyncio
 async def test_snapshot_manager_sees_only_assigned_project(db):
-    data = (await wf.workflow_snapshot(MGR_A(), db))["data"]
+    data = json.loads((await wf.workflow_snapshot(MGR_A(), db)).body)["data"]
     assert _ids(data["projects"]) == {"pA"}
     assert _ids(data["towers"]) == {"tA"}
     assert _ids(data["floors"]) == {"fA"}
@@ -105,14 +106,14 @@ async def test_snapshot_manager_sees_only_assigned_project(db):
 
 @pytest.mark.asyncio
 async def test_snapshot_manager_without_assignment_sees_nothing(db):
-    data = (await wf.workflow_snapshot(MGR_NONE(), db))["data"]
+    data = json.loads((await wf.workflow_snapshot(MGR_NONE(), db)).body)["data"]
     for key in ("projects", "towers", "floors", "flats", "rooms", "captures", "tours", "floorPlans", "capturePins", "defects"):
         assert data[key] == [], key
 
 
 @pytest.mark.asyncio
 async def test_snapshot_admin_sees_every_project(db):
-    data = (await wf.workflow_snapshot(ADMIN(), db))["data"]
+    data = json.loads((await wf.workflow_snapshot(ADMIN(), db)).body)["data"]
     assert _ids(data["projects"]) == {"pA", "pB"}
     assert _ids(data["captures"]) == {"cA", "cB"}
     assert _ids(data["tours"]) == {"tourA", "tourB"}
@@ -123,7 +124,7 @@ async def test_snapshot_admin_sees_every_project(db):
 async def test_old_capture_without_project_id_is_scoped_by_its_room(db):
     await db["captures"].insert_one({"_id": "legacyA", "id": "legacyA", "orgId": ORG, "roomId": "rA", "createdAt": "2"})
     await db["captures"].insert_one({"_id": "legacyB", "id": "legacyB", "orgId": ORG, "roomId": "rB", "createdAt": "2"})
-    data = (await wf.workflow_snapshot(MGR_A(), db))["data"]
+    data = json.loads((await wf.workflow_snapshot(MGR_A(), db)).body)["data"]
     assert _ids(data["captures"]) == {"cA", "legacyA"}
 
 

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useWorkspaceTotals } from '@shared/components/ProjectLoading/useWorkspaceTotals';
 import {
   Alert, Box, Button, Chip, CircularProgress, LinearProgress, MenuItem, Pagination, Select, Table, TableBody, TableCell,
   TableContainer, TableHead, TableRow, TableSortLabel, Typography,
@@ -14,7 +15,7 @@ import { pageSlice } from '@/utils/evidenceImages';
 import { downloadCsv } from '@/utils/downloadCsv';
 import {
   FILTER_CHIPS, buildFloorCsv, filterCounts, floorStatusLabel, formatProgressPct, isRunActive, matchesFilter, projectHeadline,
-  projectIdsWithCaptures, runLabel, runPct, sortFloors, towerProgress, type SortDir, type SortKey, type StatusFilter,
+  runLabel, runPct, sortFloors, towerProgress, type SortDir, type SortKey, type StatusFilter,
 } from '@/utils/projectAnalysis';
 import { useAnalyzeProject, useProjectAnalyzeStatus, useProjectOverview } from '@/hooks/useProjectAnalysis';
 import AnalysisSourcePicker from '@/features/analysisSource/AnalysisSourcePicker';
@@ -106,14 +107,13 @@ function FloorTable({ rows, sortKey, dir, onSort }: {
 export default function ProjectAnalysisPage() {
   const [params, setParams] = useSearchParams();
   const allProjects = useWorkflowStore(s => s.projects);
-  const captures = useWorkflowStore(s => s.captures);
+  const { byProject } = useWorkspaceTotals();
   // Only projects that have captures: an empty project has nothing to analyse. Until captures have loaded,
   // show every project rather than an empty list.
   const projects = useMemo(() => {
-    if (!captures.length) return allProjects;
-    const withCaptures = projectIdsWithCaptures(captures);
-    return allProjects.filter(p => withCaptures.has(p.id));
-  }, [allProjects, captures]);
+    const captured = allProjects.filter(p => (byProject.get(p.id)?.captures ?? 0) > 0);
+    return captured.length ? captured : allProjects;
+  }, [allProjects, byProject]);
   const canRun = useAuthStore(s => isManagerOrAdmin(s.user));
   const projectId = params.get('project') ?? '';
   const [filter, setFilter] = useState<StatusFilter>('all');
