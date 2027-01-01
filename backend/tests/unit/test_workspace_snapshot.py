@@ -71,6 +71,14 @@ def test_gallery_cards_are_one_per_point_plus_photos_on_no_point():
     assert s["projects"]["p"]["captures"] == 3 and s["projects"]["p"]["galleryCards"] == 2
 
 
+def test_second_spellings_are_left_out_only_when_they_say_the_same():
+    asset = {"thumbnailUrl": "/media/t", "thumbnail_url": "/media/t", "originalUrl": "/media/a", "original_url": "/media/b"}
+    doc = {"id": "c", "mediaAssets": [asset], "media_assets": [dict(asset)], "fileUrl": None, "file_url": None, "raw_pdf_url": "x"}
+    assert ws.without_twins(doc) == {
+        "id": "c", "fileUrl": None, "raw_pdf_url": "x",
+        "mediaAssets": [{"thumbnailUrl": "/media/t", "originalUrl": "/media/a", "original_url": "/media/b"}]}
+
+
 async def _seed():
     db = AsyncMongoMockClient()["ws"]
     for p in ("a", "b"):

@@ -1557,7 +1557,7 @@ async def _project_records(
             scope = await _project_scope_filter(db, ctx.org_id, ids, collection)
         raw = await db[collection].find(_and_query({"orgId": ctx.org_id}, scope)).to_list(length=None)
         raw.sort(key=lambda d: (str(d.get("createdAt") or ""), str(d.get("_id") or "")))
-        return [workspace_snapshot.shape(d) for d in raw]
+        return [workspace_snapshot.without_twins(workspace_snapshot.shape(d)) for d in raw]
 
     data = dict(zip(_PROJECT_KEYS, await asyncio.gather(*(read(k) for k in _PROJECT_KEYS))))
     room_ids = {r["id"] for r in data["rooms"]}

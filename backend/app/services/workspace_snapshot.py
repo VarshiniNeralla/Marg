@@ -36,6 +36,26 @@ def shape(doc: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+# The same value is stored under both spellings. For a project load only the first is sent and the app puts the second
+# back (TWIN_FIELDS in workflowApiService.ts), which halves the download.
+TWIN_FIELDS = (
+    ("mediaAssets", "media_assets"), ("thumbnailUrl", "thumbnail_url"), ("previewUrl", "preview_url"),
+    ("processedPanoramaUrl", "processed_panorama_url"), ("originalUrl", "original_url"),
+    ("originalFileUrl", "original_file_url"), ("fileUrl", "file_url"), ("rawPdfUrl", "raw_pdf_url"),
+    ("panoramaUrls", "panorama_urls"),
+)
+
+
+def without_twins(doc: dict[str, Any]) -> dict[str, Any]:
+    """The record without second spellings that say exactly the same; one that differs is kept."""
+    drop = {b for a, b in TWIN_FIELDS if a in doc and b in doc and doc[a] == doc[b]}
+    out = {k: v for k, v in doc.items() if k not in drop}
+    for key in ("mediaAssets", "media_assets"):
+        if isinstance(out.get(key), list):
+            out[key] = [without_twins(a) if isinstance(a, dict) else a for a in out[key]]
+    return out
+
+
 def _default(value: Any) -> Any:
     return value.isoformat() if isinstance(value, (datetime, date)) else str(value)
 
