@@ -25,6 +25,29 @@ function isQuotaError(err: unknown): boolean {
   );
 }
 
+/** Writes the value; false when it does not fit in browser storage (the in-memory state stays correct either way). */
+function writeIfItFits(name: string, value: string): boolean {
+  try {
+    localStorage.setItem(name, value);
+    return true;
+  } catch (err) {
+    if (!isQuotaError(err)) {
+      // Non-quota error (e.g. storage disabled): log and continue, never throw.
+      // eslint-disable-next-line no-console
+      console.warn(`[persist] failed to write "${name}":`, err);
+      return true;
+    }
+    // Free space by dropping our own key, then retry once.
+    try {
+      localStorage.removeItem(name);
+      localStorage.setItem(name, value);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
 export function createSafeStorage(): StateStorage {
   return {
     getItem: (name) => {
@@ -35,28 +58,9 @@ export function createSafeStorage(): StateStorage {
       }
     },
     setItem: (name, value) => {
-      try {
-        localStorage.setItem(name, value);
-      } catch (err) {
-        if (isQuotaError(err)) {
-          // Free space by dropping our own key, then retry once.
-          try {
-            localStorage.removeItem(name);
-            localStorage.setItem(name, value);
-            return;
-          } catch {
-            // Still too big — give up on persisting this write. In-memory state
-            // remains correct; the API snapshot will rehydrate on next load.
-            // eslint-disable-next-line no-console
-            console.warn(
-              `[persist] "${name}" exceeds localStorage quota; skipping persist this cycle.`
-            );
-            return;
-          }
-        }
-        // Non-quota error (e.g. storage disabled) — log and continue, never throw.
+      if (!writeIfItFits(name, value)) {
         // eslint-disable-next-line no-console
-        console.warn(`[persist] failed to write "${name}":`, err);
+        console.warn(`[persist] "${name}" exceeds localStorage quota; skipping persist this cycle.`);
       }
     },
     removeItem: (name) => {
@@ -90,7 +94,16 @@ export function flushAllDebouncedStorage(): void {
   for (const f of debouncedFlushers) f();
 }
 
-export function createDebouncedJsonStorage<S>(delayMs = 400): PersistStorage<S> {
+export interface DebouncedStorageOptions<S> {
+  /** What to store of the state. Runs once per write, not once per state change, so it may look through all records. */
+  prepare?: (state: S) => S;
+  /** A smaller version to store when the full one does not fit. */
+  smaller?: (state: S) => S;
+}
+
+export function createDebouncedJsonStorage<S>(delayMs = 400, options: DebouncedStorageOptions<S> = {}): PersistStorage<S> {
+  const prepared = (value: StorageValue<S>): StorageValue<S> =>
+    (options.prepare ? { ...value, state: options.prepare(value.state) } : value);
   const base = createSafeStorage();
   let pending: { name: string; value: StorageValue<S> } | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -104,7 +117,10 @@ export function createDebouncedJsonStorage<S>(delayMs = 400): PersistStorage<S> 
     const { name, value } = pending;
     pending = null;
     try {
-      base.setItem(name, JSON.stringify(value));
+      if (writeIfItFits(name, JSON.stringify(prepared(value)))) return;
+      if (options.smaller && writeIfItFits(name, JSON.stringify({ ...value, state: options.smaller(value.state) }))) return;
+      // eslint-disable-next-line no-console
+      console.warn(`[persist] "${name}" exceeds localStorage quota; skipping persist this cycle.`);
     } catch (err) {
       // eslint-disable-next-line no-console
       console.warn(`[persist] failed to serialise "${name}":`, err);
@@ -122,7 +138,7 @@ export function createDebouncedJsonStorage<S>(delayMs = 400): PersistStorage<S> 
 
   return {
     getItem: (name) => {
-      if (pending && pending.name === name) return pending.value;
+      if (pending && pending.name === name) return prepared(pending.value);
       const raw = base.getItem(name) as string | null;
       if (!raw) return null;
       try {

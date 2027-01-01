@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import React, { useState, useMemo } from 'react';
+import { sumTotals, useWorkspaceTotals } from '@shared/components/ProjectLoading/useWorkspaceTotals';
 import { Box, Typography, Grid, Pagination, Alert, Button } from '@mui/material';
 import {
   RateReviewRounded, CheckCircleRounded, CameraAltRounded,
@@ -21,10 +22,7 @@ export default function ManagerDashboard() {
   const towers    = useWorkflowStore(s => s.towers);
   const floors    = useWorkflowStore(s => s.floors);
   const flats     = useWorkflowStore(s => s.flats);
-  const rooms     = useWorkflowStore(s => s.rooms);
-  const captures  = useWorkflowStore(s => s.captures);
   const tours     = useWorkflowStore(s => s.tours);
-  const floorPlans = useWorkflowStore(s => s.floorPlans);
   const defects    = useWorkflowStore(s => s.defects);
   const notifications = useWorkflowStore(s => s.notifications);
   const auditLogs  = useWorkflowStore(s => s.auditLogs);
@@ -37,7 +35,9 @@ export default function ManagerDashboard() {
   // Same shared aggregation Admin's dashboard uses, so "Total Captures" /
   // "Published Tours" can never drift between the two roles' views of the
   // identical underlying data.
-  const stats = computeDashboardStats({ projects, towers, floors, flats, rooms, captures, tours, floorPlans, defects, notifications, auditLogs, users: [] });
+  const totals = useWorkspaceTotals();
+  const photos = useMemo(() => sumTotals(totals.byProject), [totals.byProject]);
+  const stats = computeDashboardStats({ projects, towers, floors, flats, rooms: [], captures: [], tours, floorPlans: [], defects, notifications, auditLogs, users: [] });
 
   // Manager-only breakdown of the published set — no Admin-side equivalent to unify with.
   // Only tours of live (non-archived) projects, the same set the KPI totals above use.
@@ -86,7 +86,7 @@ export default function ManagerDashboard() {
     },
     {
       label: 'Total Captures',
-      value: fmt(stats.captureCount),
+      value: fmt(photos.captures),
       sub: snapshotLoading ? 'loading workspace…' : 'in your active projects',
       color: '#7c3aed',
       bg: 'rgba(124,58,237,0.08)',
@@ -135,7 +135,7 @@ export default function ManagerDashboard() {
 
       {/* Every tower and floor captured in the manager's projects, with photo counts and last visit */}
       <CapturedFloorsPanel
-        captures={captures.filter(c => liveProjectIds.has(c.projectId))}
+        rows={totals.capturedFloors}
         loading={snapshotLoading}
         title="Captured projects, towers and floors"
       />

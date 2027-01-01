@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
+import { sumTotals, useWorkspaceTotals } from '@shared/components/ProjectLoading/useWorkspaceTotals';
 import { Box, Typography } from '@mui/material';
 import {
   FolderRounded, PeopleRounded, CameraAltRounded,
@@ -16,13 +17,10 @@ import { StatTile, StatTileGrid } from './StatTile';
 export default function AdminDashboard() {
   const user = useAuthStore((s) => s.user);
   const projects = useWorkflowStore(s => s.projects);
-  const captures = useWorkflowStore(s => s.captures);
   const tours    = useWorkflowStore(s => s.tours);
   const towers   = useWorkflowStore(s => s.towers);
   const floors   = useWorkflowStore(s => s.floors);
   const flats    = useWorkflowStore(s => s.flats);
-  const rooms    = useWorkflowStore(s => s.rooms);
-  const floorPlans = useWorkflowStore(s => s.floorPlans);
   const defects    = useWorkflowStore(s => s.defects);
   const notifications = useWorkflowStore(s => s.notifications);
   const auditLogs  = useWorkflowStore(s => s.auditLogs);
@@ -40,8 +38,9 @@ export default function AdminDashboard() {
       .catch(() => setRealUserCount(null));
   }, []);
 
-  const stats = computeDashboardStats({ projects, towers, floors, flats, rooms, captures, tours, floorPlans, defects, notifications, auditLogs, users: [] });
-  const liveProjectIds = new Set(projects.filter(p => !p.archived).map(p => p.id));
+  const totals = useWorkspaceTotals();
+  const photos = useMemo(() => sumTotals(totals.byProject), [totals.byProject]);
+  const stats = computeDashboardStats({ projects, towers, floors, flats, rooms: [], captures: [], tours, floorPlans: [], defects, notifications, auditLogs, users: [] });
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
 
@@ -76,13 +75,13 @@ export default function AdminDashboard() {
       <StatTileGrid>
         <StatTile label="Projects" value={fmt(stats.projectCount)} sub={snapshotLoading ? 'loading…' : `${stats.activeProjectCount} active`} color={colors.primary} icon={<FolderRounded />} to="/projects" />
         <StatTile label="Members" value={realUserCount !== null ? String(realUserCount) : '—'} sub="all roles" color="#7c3aed" icon={<PeopleRounded />} to="/users" />
-        <StatTile label="Captures" value={fmt(stats.captureCount)} sub={snapshotLoading ? 'loading…' : `${stats.capturesLast7Days} in the last 7 days`} color="#0891b2" icon={<CameraAltRounded />} to="/captures" />
+        <StatTile label="Captures" value={fmt(photos.captures)} sub={snapshotLoading ? 'loading…' : `${photos.capturesLast7Days} in the last 7 days`} color="#0891b2" icon={<CameraAltRounded />} to="/captures" />
         <StatTile label="Published" value={fmt(stats.publishedTourCount)} sub={snapshotLoading ? 'loading…' : 'engineer walkthroughs'} color="#059669" icon={<ViewInArRounded />} to="/tours" />
       </StatTileGrid>
 
       {/* Every tower and floor captured, across all live projects, with photo counts and last visit */}
       <CapturedFloorsPanel
-        captures={captures.filter(c => liveProjectIds.has(c.projectId))}
+        rows={totals.capturedFloors}
         loading={snapshotLoading}
         title="Captured projects, towers and floors"
       />

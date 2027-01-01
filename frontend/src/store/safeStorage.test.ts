@@ -88,4 +88,28 @@ describe('createDebouncedJsonStorage', () => {
     vi.advanceTimersByTime(1000);
     expect(b.data.has('k')).toBe(false);
   });
+
+  it('looks through the records once per write, not once per change', () => {
+    const b = installFakeBrowser();
+    const prepare = vi.fn((s: S) => ({ n: s.n * 10 }));
+    const st = createDebouncedJsonStorage<S>(400, { prepare });
+    for (let i = 1; i <= 20; i++) st.setItem('k', { state: { n: i }, version: 1 });
+    expect(prepare).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(400);
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(b.data.get('k') as string).state.n).toBe(200);
+  });
+
+  it('stores the smaller version when the full one does not fit, instead of nothing', () => {
+    const b = installFakeBrowser();
+    const limited = b.setItem.getMockImplementation()!;
+    b.setItem.mockImplementation((k: string, v: string) => {
+      if (v.includes('"n":5')) throw new DOMException('full', 'QuotaExceededError');
+      limited(k, v);
+    });
+    const st = createDebouncedJsonStorage<S>(400, { smaller: () => ({ n: 1 }) });
+    st.setItem('k', { state: { n: 5 }, version: 1 });
+    vi.advanceTimersByTime(400);
+    expect(JSON.parse(b.data.get('k') as string).state.n).toBe(1);
+  });
 });

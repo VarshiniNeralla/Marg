@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { ensureProjectLoaded } from '@store/workspaceLoad';
 import { Link } from 'react-router-dom';
 import { Box, Typography, Menu, MenuItem, Pagination, useMediaQuery, useTheme } from '@mui/material';
 import {
@@ -278,6 +279,13 @@ export default function ToursPage() {
     () => filtered.slice((page - 1) * toursPerPage, page * toursPerPage),
     [filtered, page, toursPerPage],
   );
+
+  // The list itself is ready at once. A cover that only exists on a tour's photos arrives with its project.
+  useEffect(() => {
+    for (const t of paginatedTours) {
+      if (!resolveTourThumbnailUrl(t as typeof t & Record<string, unknown>, [])) void ensureProjectLoaded(t.projectId);
+    }
+  }, [paginatedTours]);
 
   useEffect(() => {
     setPage(1);

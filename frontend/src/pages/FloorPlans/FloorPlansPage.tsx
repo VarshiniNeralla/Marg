@@ -1,4 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import ProjectLoading from '@shared/components/ProjectLoading/ProjectLoading';
+import { useProjectData } from '@shared/components/ProjectLoading/useProjectData';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Box, Typography, useMediaQuery, useTheme, MenuItem, Pagination, Tooltip, Select, FormControl, type SelectChangeEvent } from '@mui/material';
 import {
@@ -106,6 +108,7 @@ export default function FloorPlansPage() {
   });
 
   const project = activeProjects.find(p => p.id === projectId) ?? null;
+  const data = useProjectData(project?.id);
 
   const projectTowers = useMemo(
     () => project
@@ -257,7 +260,7 @@ export default function FloorPlansPage() {
         </Typography>
         <Typography sx={{ fontSize: '0.9375rem', color: P.muted }}>
           {project && tower
-            ? `${towerFloors.length} floor${towerFloors.length !== 1 ? 's' : ''} · ${mappedCount} uploaded`
+            ? `${towerFloors.length} floor${towerFloors.length !== 1 ? 's' : ''}${data.ready ? ` · ${mappedCount} uploaded` : ''}`
             : isEngineer
               ? 'View uploaded floor plans for your project sites'
               : 'Architectural blueprint view — map rooms, captures, and tours'}
@@ -412,7 +415,11 @@ export default function FloorPlansPage() {
       )}
 
       {/* Everything below depends on a chosen project */}
-      {project && tower && (
+      {project && !data.ready && (
+        <ProjectLoading title={data.error ? `Could not open ${project.name}` : `Opening ${project.name}…`} detail="Getting floor plans and capture points"
+          gradient={project.gradient} error={data.error} onRetry={data.retry} />
+      )}
+      {project && tower && data.ready && (
       <>
       {/* ── Floor cards grid ─────────────────────────────────────────────── */}
       {visibleFloors.length === 0 ? (

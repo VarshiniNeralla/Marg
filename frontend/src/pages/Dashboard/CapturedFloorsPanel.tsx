@@ -22,15 +22,17 @@ const headCell = {
 const bodyCell = { fontSize: '0.8125rem', color: P.body, py: 1.15, borderBottom: `1px solid ${P.border}` };
 
 interface Props {
-  captures: readonly MockCapture[];
+  captures?: readonly MockCapture[];
+  /** Ready-made rows, used instead of `captures` where the photos themselves are not loaded. */
+  rows?: CapturedFloorRow[];
   loading?: boolean;
   /** Heading; managers and admins see everyone's captures, engineers see their own. */
   title?: string;
 }
 
 /** Which towers and floors the engineer has already captured, with photo counts and the last visit time. */
-export default function CapturedFloorsPanel({ captures, loading, title = 'Captured towers and floors' }: Props) {
-  const rows = useMemo(() => groupCapturedFloors(captures), [captures]);
+export default function CapturedFloorsPanel({ captures, rows: given, loading, title = 'Captured towers and floors' }: Props) {
+  const rows = useMemo(() => given ?? groupCapturedFloors(captures ?? []), [given, captures]);
   const projects = useMemo(() => {
     const byId = new Map<string, string>();
     for (const r of rows) if (!byId.has(r.projectId)) byId.set(r.projectId, r.projectName || 'Project');

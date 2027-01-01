@@ -33,7 +33,7 @@ from app.services.cloudinary_service import (
     delete_media_assets,
 )
 from app.services.room_map_service import RoomMapService, schedule_room_map_extraction
-from app.services import recycle_bin
+from app.services import recycle_bin, workspace_snapshot
 from app.services.ai_progress_service import AIProgressService
 from app.services.construction_progress_service import ConstructionProgressService
 from app.services.predefined_pins_service import PredefinedPinsService
@@ -181,6 +181,13 @@ async def _manager_scope_filter(
     project_ids = await _manager_project_ids(db, ctx)
     if project_ids is None or collection not in _SCOPED_COLLECTIONS:
         return None
+    return await _project_scope_filter(db, ctx.org_id, project_ids, collection)
+
+
+async def _project_scope_filter(
+    db: AsyncIOMotorDatabase, org_id: str, project_ids: list[str], collection: str,
+) -> dict[str, Any]:
+    """Mongo filter limiting a project-owned `collection` to these projects."""
     if not project_ids:
         return {"_id": {"$in": []}}  # no assignment: nothing
     if collection == "projects":
@@ -188,7 +195,7 @@ async def _manager_scope_filter(
     if collection in _PROJECT_FIELD_COLLECTIONS and collection != "captures":
         return {"projectId": {"$in": project_ids}}
 
-    base = {"orgId": ctx.org_id}
+    base = {"orgId": org_id}
     tower_ids = [str(d["_id"]) for d in await db["towers"].find({**base, "projectId": {"$in": project_ids}}, {"_id": 1}).to_list(length=None)]
     if collection == "floors":
         return {"towerId": {"$in": tower_ids}}
@@ -1408,6 +1415,7 @@ async def _list_all_for_snapshot(
     extra_filter: Optional[dict[str, Any]] = None,
     page_size: int = 2000,
     sort: Optional[list[tuple[str, int]]] = None,
+    signed: bool = True,
 ) -> list[dict[str, Any]]:
     """
     Fetch every matching document for the org snapshot.
@@ -1440,7 +1448,8 @@ async def _list_all_for_snapshot(
     # (tens of thousands of points and rooms made the dashboard take many seconds to load).
     raw = await db[collection].find(query).to_list(length=None)
     raw.sort(key=lambda d: (str(d.get("createdAt") or ""), str(d.get("_id") or "")))
-    return [_serialise(d) for d in raw]
+    # signed=False: the caller signs every link at once while writing the JSON (workspace_snapshot.render).
+    return [_serialise(d) if signed else workspace_snapshot.shape(d) for d in raw]
 
 
 _ORPHAN_HEAL_COOLDOWN_S = 600.0
@@ -1472,8 +1481,137 @@ def _schedule_orphan_heal(db: AsyncIOMotorDatabase, org_id: str) -> None:
     task.add_done_callback(_orphan_heal_tasks.discard)
 
 
+# What the overview needs: everything small, plus totals. The records behind the totals are loaded per project.
+_CORE_KEYS = ("projects", "towers", "floors", "flats", "defects", "notifications", "auditLogs")
+# What one project adds. Small shared lists are not repeated.
+_PROJECT_KEYS = ("rooms", "captures", "tours", "floorPlans", "capturePins")
+# Heavy parts of a walkthrough that only its own pages use (sent with the project).
+_TOUR_DETAIL_FIELDS = {"steps": 0, "panoramaUrls": 0, "panorama_urls": 0}
+
+
+async def _workspace_core(ctx: CallerContext, db: AsyncIOMotorDatabase, tz_offset: int) -> dict[str, Any]:
+    async def read(key: str) -> list[dict[str, Any]]:
+        collection = COLLECTIONS[key]
+        if collection == "audit_logs":
+            return (await _list(db, collection, ctx, limit=200, extra_filter=_PROJECT_AUDIT_FILTER))["items"]
+        extra = _notification_owner_filter(ctx) if collection == "notifications" else None
+        return await _list_all_for_snapshot(db, collection, ctx, extra_filter=extra, signed=False)
+
+    async def light(collection: str, fields: tuple[str, ...]) -> list[dict[str, Any]]:
+        query = {"orgId": ctx.org_id}
+        return await db[collection].find(query, {f: 1 for f in fields}).to_list(length=None)
+
+    async def tours() -> list[dict[str, Any]]:
+        query = _and_query({"orgId": ctx.org_id}, await _manager_scope_filter(db, ctx, "tours"))
+        rows = await db["tours"].find(query, _TOUR_DETAIL_FIELDS).to_list(length=None)
+        rows.sort(key=lambda d: (str(d.get("createdAt") or ""), str(d.get("_id") or "")))
+        # A tour without a floor plan is listed only if its own steps hold a photo, so those few are sent whole.
+        bare = [d["_id"] for d in rows if not (d.get("floorPlanId") or d.get("floor_plan_id"))]
+        whole = {d["_id"]: d for d in await db["tours"].find({"_id": {"$in": bare}}).to_list(length=None)} if bare else {}
+        return [workspace_snapshot.shape(whole[d["_id"]]) if d["_id"] in whole
+                else {**workspace_snapshot.shape(d), "stepsOmitted": True} for d in rows]
+
+    lists, tour_list, captures, rooms, pins, plans = await asyncio.gather(
+        asyncio.gather(*(read(k) for k in _CORE_KEYS)),
+        tours(),
+        light("captures", ("projectId", "projectName", "towerName", "floorLabel", "capturedAt", "uploadedAt", "status")),
+        light("rooms", ("floorId",)),
+        light("capture_pins", ("projectId", "captureIds")),
+        light("floor_plans", ("projectId",)),
+    )
+    data: dict[str, Any] = dict(zip(_CORE_KEYS, lists))
+    data["tours"] = tour_list
+    names = {str(p["id"]): str(p.get("name") or "") for p in data["projects"]}
+
+    def totals() -> dict[str, Any]:
+        project_of_tower = {str(t["id"]): str(t.get("projectId") or "") for t in data["towers"]}
+        project_of_floor = {str(f["id"]): project_of_tower.get(str(f.get("towerId")), "") for f in data["floors"]}
+        # New ids are numbered above every id in the whole organization, including projects this user cannot see.
+        highest = max((workspace_snapshot.id_suffix(d["_id"]) for part in (captures, rooms, pins, plans) for d in part), default=0)
+        scoped = _is_scoped_manager(ctx)
+        stats = workspace_snapshot.workspace_stats(
+            [c for c in captures if not scoped or str(c.get("projectId")) in names],
+            [r for r in rooms if str(r.get("floorId")) in project_of_floor],
+            [p for p in pins if not scoped or str(p.get("projectId")) in names],
+            project_of_floor, names, tz_offset_minutes=tz_offset,
+        )
+        return {**stats, "maxIdSuffix": highest}
+
+    data["stats"] = await asyncio.to_thread(totals)
+    return data
+
+
+async def _project_records(
+    ctx: CallerContext, db: AsyncIOMotorDatabase, project_ids: list[str],
+) -> dict[str, Any]:
+    """Every room, capture, point, plan and walkthrough of these projects (managers: only their own projects)."""
+    allowed = await _manager_project_ids(db, ctx)
+    ids = [p for p in project_ids if allowed is None or p in allowed]
+
+    async def read(key: str) -> list[dict[str, Any]]:
+        collection = COLLECTIONS[key]
+        if collection == "captures":
+            # By project, plus the few older ones without a project, which are matched by their room below.
+            scope: dict[str, Any] = {"projectId": {"$in": [*ids, None, ""]}} if ids else {"_id": {"$in": []}}
+        else:
+            scope = await _project_scope_filter(db, ctx.org_id, ids, collection)
+        raw = await db[collection].find(_and_query({"orgId": ctx.org_id}, scope)).to_list(length=None)
+        raw.sort(key=lambda d: (str(d.get("createdAt") or ""), str(d.get("_id") or "")))
+        return [workspace_snapshot.shape(d) for d in raw]
+
+    data = dict(zip(_PROJECT_KEYS, await asyncio.gather(*(read(k) for k in _PROJECT_KEYS))))
+    room_ids = {r["id"] for r in data["rooms"]}
+    data["captures"] = [c for c in data["captures"] if c.get("projectId") or str(c.get("roomId")) in room_ids]
+    return data
+
+
+# What the Analytics page reads, for every project at once: no links, no media lists.
+_ANALYTICS_FIELDS = {
+    "captures": ("projectId", "projectName", "towerId", "towerName", "floorLabel", "roomName", "status", "uploadedBy",
+                 "capturedAt", "uploadedAt"),
+    "floorPlans": ("projectId", "towerId", "floorId"),
+    "capturePins": ("projectId", "towerId", "floorId", "captureIds"),
+}
+
+
+async def _analytics_records(ctx: CallerContext, db: AsyncIOMotorDatabase) -> dict[str, Any]:
+    async def read(key: str) -> list[dict[str, Any]]:
+        collection = COLLECTIONS[key]
+        query = _and_query({"orgId": ctx.org_id}, await _manager_scope_filter(db, ctx, collection))
+        rows = await db[collection].find(query, {f: 1 for f in _ANALYTICS_FIELDS[key]}).to_list(length=None)
+        return [workspace_snapshot.shape(d) for d in rows]
+
+    return dict(zip(_ANALYTICS_FIELDS, await asyncio.gather(*(read(k) for k in _ANALYTICS_FIELDS))))
+
+
+async def _snapshot_response(data: dict[str, Any]) -> Response:
+    # In a thread: writing tens of MB of JSON must not hold up everyone else's requests.
+    return Response(content=await asyncio.to_thread(workspace_snapshot.render, data), media_type="application/json")
+
+
 @router.get("/workflow/snapshot", summary="Get all workflow data for the current organization")
-async def workflow_snapshot(ctx: CallerContext, db: DB):
+async def workflow_snapshot(
+    ctx: CallerContext,
+    db: DB,
+    scope: Optional[str] = None,        # "core": projects, towers, floors and totals; "project": one project's records;
+                                        # "analytics": the few fields the Analytics page counts, for every project
+    project_id: Optional[str] = None,   # with scope=project
+    project_ids: Optional[str] = None,  # complete snapshot only: leave out the points and plans of other projects
+    tz_offset: int = 0,                 # minutes the caller is ahead of UTC, for counting visit days
+):
+    # Without `scope` this is the complete snapshot, which installed mobile apps and field engineers use.
+    if scope in ("core", "project", "analytics") and _is_field_engineer(ctx):
+        raise ForbiddenException("Field engineers load their complete assigned workspace")
+    if scope == "project":
+        if not project_id:
+            raise ValidationException("project_id is required")
+        return await _snapshot_response(await _project_records(ctx, db, [project_id]))
+    if scope == "analytics":
+        return await _snapshot_response(await _analytics_records(ctx, db))
+    if scope == "core":
+        _schedule_orphan_heal(db, ctx.org_id)
+        return await _snapshot_response(await _workspace_core(ctx, db, max(-840, min(840, tz_offset))))
+
     # Heal pins deleted while their captures survived (gallery shows Pin N, plan/analysis does not). This walks every
     # floor (several queries each, including a regex over all captures), so it no longer blocks the response: it
     # runs in the background at most once per cooldown per organization and its result shows on a later load.
@@ -1489,6 +1627,7 @@ async def workflow_snapshot(ctx: CallerContext, db: DB):
         await _backfill_legacy_uploader_records(db, ctx, "tours", engineer_aliases)
         await _backfill_legacy_tours_from_capture_ownership(db, ctx, engineer_aliases)
     own_capture_ids: set[str] | None = None
+    only_projects = [p for p in (project_ids or "").split(",") if p]
     for key, collection in COLLECTIONS.items():
         # The snapshot feeds the dashboard activity feed, so it carries project
         # activity only — security/identity events are read separately via
@@ -1497,6 +1636,8 @@ async def workflow_snapshot(ctx: CallerContext, db: DB):
             data[key] = []
             continue
         extra = _PROJECT_AUDIT_FILTER if collection == "audit_logs" else None
+        if only_projects and key in ("rooms", "floorPlans", "capturePins"):
+            extra = await _project_scope_filter(db, ctx.org_id, only_projects, collection)
         if collection == "captures":
             own = _own_captures_filter(ctx, engineer_name)
             extra = {**(extra or {}), **(own or {})} if (extra or own) else extra
@@ -1511,7 +1652,7 @@ async def workflow_snapshot(ctx: CallerContext, db: DB):
         if collection == "audit_logs":
             items = (await _list(db, collection, ctx, limit=200, extra_filter=extra))["items"]
         else:
-            items = await _list_all_for_snapshot(db, collection, ctx, extra_filter=extra)
+            items = await _list_all_for_snapshot(db, collection, ctx, extra_filter=extra, signed=False)
         if collection == "captures" and _is_field_engineer(ctx):
             own_capture_ids = {
                 str(item.get("id") or "").strip()
@@ -1521,7 +1662,7 @@ async def workflow_snapshot(ctx: CallerContext, db: DB):
         if collection == "capture_pins" and _is_field_engineer(ctx):
             items = [_scope_pin_doc_to_capture_ids(item, own_capture_ids or set()) for item in items]
         data[key] = items
-    return success_response(data=data)
+    return await _snapshot_response(data)
 
 
 @router.get("/projects", summary="List projects")

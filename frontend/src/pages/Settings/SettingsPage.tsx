@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { ensureAllLoaded } from '@store/workspaceLoad';
 import { Link } from 'react-router-dom';
 import { Box, Typography, TextField, Switch, Select, MenuItem, Snackbar, Alert, InputAdornment, IconButton } from '@mui/material';
 import {
@@ -343,7 +344,7 @@ function AdvancedTab() {
           interrupted or abandoned capture attempts. Pins with a capture, or an in-progress/queued upload, are never touched.
         </Typography>
         <Box
-          onClick={() => setPruneResult(pruneOrphanedPins())}
+          onClick={() => { void ensureAllLoaded().then(() => setPruneResult(pruneOrphanedPins())); }}
           sx={{
             display: 'inline-flex', alignItems: 'center', gap: 0.75, px: 2.5, py: 1,
             borderRadius: '8px', border: `1.5px solid ${colors.border}`, color: colors.textStrong,

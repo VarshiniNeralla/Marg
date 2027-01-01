@@ -1,4 +1,5 @@
 import React, { useState, useRef } from 'react';
+import { sumTotals, useWorkspaceTotals } from '@shared/components/ProjectLoading/useWorkspaceTotals';
 import { Box, Typography, TextField, Chip, Grid, Snackbar, Alert, Button } from '@mui/material';
 import { CameraAltRounded, CheckCircleRounded, AccessTimeRounded, ViewInArRounded, WarningAmberRounded, LockRounded } from '@mui/icons-material';
 import { colors, motion } from '@theme/tokens';
@@ -67,11 +68,16 @@ export default function UserProfilePage() {
     : projects.filter(p => !p.archived);
 
   const displayName = form.name || user?.name || '';
-  const visibleCaptures = isFieldEngineer(user) ? filterOwnCaptures(captures, user) : captures;
-  const myCaptures = visibleCaptures.length;
+  // Engineers: their own photos. Admins and managers: every live project, from the ready-made totals.
+  const totals = useWorkspaceTotals();
+  const engineer = isFieldEngineer(user);
+  const visibleCaptures = engineer ? filterOwnCaptures(captures, user) : [];
+  const sums = sumTotals(totals.byProject);
+  const myCaptures = engineer ? visibleCaptures.length : sums.captures;
+  const processed = engineer ? captures.filter(c => c.status === 'processed').length : sums.processed;
   const visibleTours = isFieldEngineer(user) ? filterOwnTours(tours, user) : tours;
   const myTours = visibleTours.filter(t => t.status === 'published').length;
-  const pending = visibleCaptures.filter(c => c.status === 'review').length;
+  const pending = engineer ? visibleCaptures.filter(c => c.status === 'review').length : sums.inReview;
 
   const initials = displayName.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase();
 
@@ -279,7 +285,7 @@ export default function UserProfilePage() {
             <Grid container spacing={2}>
               {[
                 { icon: <CameraAltRounded sx={{ fontSize: 18, color: '#2563eb' }} />, bg: 'rgba(37,99,235,0.1)', label: 'Captures uploaded', value: myCaptures },
-                { icon: <CheckCircleRounded sx={{ fontSize: 18, color: '#16a34a' }} />, bg: 'rgba(22,163,74,0.1)', label: 'Reviews completed', value: captures.filter(c => c.status === 'processed').length },
+                { icon: <CheckCircleRounded sx={{ fontSize: 18, color: '#16a34a' }} />, bg: 'rgba(22,163,74,0.1)', label: 'Reviews completed', value: processed },
                 { icon: <AccessTimeRounded sx={{ fontSize: 18, color: '#d97706' }} />, bg: 'rgba(217,119,6,0.1)', label: 'Pending reviews',   value: pending },
                 { icon: <ViewInArRounded sx={{ fontSize: 18, color: '#7c3aed' }} />, bg: 'rgba(124,58,237,0.1)', label: 'Tours published',   value: myTours, hideForManager: true },
               ].filter(stat => !(user?.role === 'manager' && stat.hideForManager)).map(({ icon, bg, label, value }) => (

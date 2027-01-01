@@ -204,7 +204,7 @@ export default function FloorPlanViewerPage() {
   const floorPlans = useWorkflowStore(s => s.floorPlans);
   const allPins    = useWorkflowStore(s => s.capturePins);
   const captures   = useWorkflowStore(s => s.captures);
-  const ownCaptureIds = isEngineer ? ownCaptureIdSet(captures, user) : null;
+  const ownCaptureIds = useMemo(() => (isEngineer ? ownCaptureIdSet(captures, user) : null), [isEngineer, captures, user]);
   const createCapturePin     = useWorkflowStore(s => s.createCapturePin);
   const deleteCapturePin     = useWorkflowStore(s => s.deleteCapturePin);
   const publishFloorPlanTour = useWorkflowStore(s => s.publishFloorPlanTour);
@@ -213,7 +213,10 @@ export default function FloorPlanViewerPage() {
   const deleteFloorPlan      = useWorkflowStore(s => s.deleteFloorPlan);
   const updateCapturePinLocal = useWorkflowStore(s => s.updateCapturePinLocal);
 
-  const towerFloors = [...getFloorsByTower(floors, towerId ?? '')].sort((a, b) => a.number - b.number);
+  const towerFloors = useMemo(
+    () => [...getFloorsByTower(floors, towerId ?? '')].sort((a, b) => a.number - b.number),
+    [floors, towerId],
+  );
   const floor       = towerFloors.find(f => f.id === floorId);
 
   // A floor can have more than one floor-plan record: re-uploading a plan creates a
@@ -223,21 +226,25 @@ export default function FloorPlanViewerPage() {
   // render the wrong (empty) plan. Prefer the record that actually owns the pins so
   // every captured pin shows up.
   const floorPlansForFloor = floorPlans.filter(fp => fp.towerId === (towerId ?? '') && fp.floorId === (floorId ?? ''));
-  const floorPlan =
+  // The searches below go through every point of every opened project, so they run only when that data changes, not on
+  // each of this page's many redraws (opening the label dialog, every letter typed, every zoom step).
+  const floorPlan = useMemo(() =>
     floorPlansForFloor.find(fp => allPins.some(p => p.floorPlanId === fp.id && pinHasOwnCapture(p.captureIds, ownCaptureIds))) ??
     floorPlansForFloor.find(fp => allPins.some(p => p.floorPlanId === fp.id)) ??
     floorPlansForFloor[0] ??
-    getFloorPlanByFloor(floorPlans, towerId ?? '', floorId ?? '');
+    getFloorPlanByFloor(floorPlans, towerId ?? '', floorId ?? ''),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [floorPlans, allPins, ownCaptureIds, towerId, floorId]);
 
   // Pins for the chosen plan, falling back to every pin on this floor (covers pins
   // attached to a sibling/older floor-plan record for the same floor).
-  const pinsAll = (() => {
+  const pinsAll = useMemo(() => {
     if (!floorPlan) return [];
     const byPlan = getCapturePinsByFloorPlan(allPins, floorPlan.id);
     const source = byPlan.length > 0 ? byPlan : [...allPins.filter(p => p.floorId === (floorId ?? ''))].sort((a, b) => a.sequenceNumber - b.sequenceNumber);
     if (!ownCaptureIds) return source;
     return source.map(p => ({ ...p, captureIds: pinCaptureIdsForUser(p.captureIds, ownCaptureIds) }));
-  })();
+  }, [allPins, floorPlan, floorId, ownCaptureIds]);
   const pinsVisible = floorPlan?.pinsVisible !== false;
 
   // Free-place capture pins on Floor Plans are for managers/admins only.
@@ -340,7 +347,25 @@ export default function FloorPlanViewerPage() {
   // Import sources: any other floor in this project that already has labeled
   // Flat · Room points. Match by floorId OR by a floor-plan record for that floor
   // (re-uploads can leave pins on an older plan id with drifted floorId).
-  const importSourceFloors = (() => {
+  // Labelled points per floor, counted by the point's own floor and by the floor of the plan it is on. The import
+  // window used to search every point again for each floor, on every redraw of this page, even while it was closed.
+  const labelledPinsByFloor = useMemo(() => {
+    const floorOfPlan = new Map(floorPlans.map(fp => [fp.id, fp.floorId]));
+    const byFloor = new Map<string, WfCapturePin[]>();
+    const add = (id: string | undefined, p: WfCapturePin) => {
+      if (!id) return;
+      const list = byFloor.get(id);
+      if (list) list.push(p); else byFloor.set(id, [p]);
+    };
+    for (const p of allPins) {
+      if (!(p.flatName && p.roomName)) continue;
+      add(p.floorId, p);
+      const planFloor = p.floorPlanId ? floorOfPlan.get(p.floorPlanId) : undefined;
+      if (planFloor !== p.floorId) add(planFloor, p);
+    }
+    return byFloor;
+  }, [allPins, floorPlans]);
+  const importSourceFloors = useMemo(() => {
     const projectFloorIds = new Set(
       floors
         .filter(f => {
@@ -359,18 +384,10 @@ export default function FloorPlanViewerPage() {
     for (const f of candidates) {
       if (!f.id || f.id === floorId || seen.has(f.id)) continue;
       seen.add(f.id);
-      const planIds = new Set(
-        floorPlans.filter(fp => fp.floorId === f.id).map(fp => fp.id),
-      );
-      const hasLabeled = allPins.some(p => {
-        if (!(p.flatName && p.roomName)) return false;
-        if (p.floorId === f.id) return true;
-        return !!p.floorPlanId && planIds.has(p.floorPlanId);
-      });
-      if (hasLabeled) out.push(f);
+      if (labelledPinsByFloor.has(f.id)) out.push(f);
     }
     return out;
-  })();
+  }, [labelledPinsByFloor, floors, towers, towerFloors, projectId, towerId, floorId]);
 
   // Managers/admins annotate (Flat + Room). Engineers view plans only —
   // pin placement happens in Capture Workflow.
@@ -2288,11 +2305,7 @@ export default function FloorPlanViewerPage() {
           ) : (
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, maxHeight: 360, overflowY: 'auto', pr: 0.5 }}>
             {importSourceFloors.map(f => {
-              const planIds = new Set(floorPlans.filter(fp => fp.floorId === f.id).map(fp => fp.id));
-              const labeledPins = allPins.filter(p =>
-                !!(p.flatName && p.roomName)
-                && (p.floorId === f.id || (!!p.floorPlanId && planIds.has(p.floorPlanId))),
-              );
+              const labeledPins = labelledPinsByFloor.get(f.id) ?? [];
               const sourceTower = towers.find(t => t.id === f.towerId);
               const plan = (
                 getFloorPlanByFloor(floorPlans, f.towerId, f.id)
