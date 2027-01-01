@@ -59,6 +59,14 @@ export function addTombstones(...ids: string[]): void {
   save(map);
 }
 
+/** Forget these deletions: the server kept the records (e.g. someone added a photo to the point meanwhile). */
+export function removeTombstones(...ids: string[]): void {
+  if (!ids.length) return;
+  const map = load();
+  for (const id of ids) delete map[id];
+  save(map);
+}
+
 /** True if this id was deleted by the client and must not be resurrected. */
 export function isTombstoned(id: string): boolean {
   if (!id) return false;

@@ -174,7 +174,7 @@ function isNoopDelete(op: string, status: number): boolean {
 function dropForbiddenPinDeletes(): void {
   if (!isFieldEngineer(useAuthStore.getState().user)) return;
   const before = queue.length;
-  queue = queue.filter(e => e.op !== 'deleteCapturePin');
+  queue = queue.filter(e => e.op !== 'deleteCapturePin' && e.op !== 'deleteCapturePins');
   if (queue.length !== before) save();
 }
 
@@ -182,6 +182,7 @@ function dropForbiddenPinDeletes(): void {
 function writeTargetsTombstone(entry: PendingWrite): boolean {
   if (
     entry.op === 'deleteCapturePin' ||
+    entry.op === 'deleteCapturePins' ||
     entry.op === 'deleteRoom' ||
     entry.op === 'deleteCapture' ||
     entry.op === 'deleteTour' ||
@@ -393,7 +394,7 @@ export function enqueueWrite<K extends WriteOpName>(
   context?: string,
 ): void {
   // Site Engineers must never DELETE pins (403). Drop any leftover queue spam.
-  if (op === 'deleteCapturePin' && isFieldEngineer(useAuthStore.getState().user)) {
+  if ((op === 'deleteCapturePin' || op === 'deleteCapturePins') && isFieldEngineer(useAuthStore.getState().user)) {
     return;
   }
 
@@ -551,6 +552,7 @@ export function cancelWritesForEntityIds(...ids: string[]): void {
   queue = queue.filter(e => {
     if (
       e.op === 'deleteCapturePin' ||
+      e.op === 'deleteCapturePins' ||
       e.op === 'deleteRoom' ||
       e.op === 'deleteCapture' ||
       e.op === 'deleteTour' ||
@@ -605,6 +607,13 @@ export function cancelPendingDeletesForEntityIds(...ids: string[]): void {
     return !id || !idSet.has(id);
   });
   if (queue.length !== before) save();
+}
+
+/** True while the server does not have the latest version of this point yet (its creation or a change is unsent). */
+export function isPinWritePending(pinId: string): boolean {
+  return queue.some(e =>
+    (e.op === 'createCapturePin' && (e.args[0] as { id?: string } | undefined)?.id === pinId)
+    || (e.op === 'updateCapturePin' && e.args[0] === pinId));
 }
 
 /** The saved queue exactly as stored, for parking a previous person's unsent changes. */

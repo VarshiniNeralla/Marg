@@ -10,6 +10,9 @@ interface ConfirmDialogProps {
   confirmLabel?: string;
   cancelLabel?: string;
   destructive?: boolean;
+  /** Extra choices shown under the description. */
+  children?: React.ReactNode;
+  confirmDisabled?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -19,6 +22,8 @@ export default function ConfirmDialog({
   confirmLabel = 'Confirm',
   cancelLabel = 'Cancel',
   destructive = false,
+  children,
+  confirmDisabled = false,
   onConfirm, onCancel,
 }: ConfirmDialogProps) {
   return (
@@ -41,6 +46,7 @@ export default function ConfirmDialog({
             <Typography sx={{ fontSize: '0.875rem', color: colors.textMuted, lineHeight: 1.6 }}>
               {description}
             </Typography>
+            {children}
           </Box>
         </Box>
 
@@ -53,12 +59,13 @@ export default function ConfirmDialog({
           }}>
             {cancelLabel}
           </Box>
-          <Box onClick={onConfirm} sx={{
+          <Box onClick={confirmDisabled ? undefined : onConfirm} aria-disabled={confirmDisabled} sx={{
             px: 2.25, py: 0.875, borderRadius: '8px',
             backgroundColor: destructive ? colors.danger : colors.primary,
             color: '#fff', fontSize: '0.875rem', fontWeight: 600, cursor: 'pointer',
             boxShadow: destructive ? '0 4px 14px rgba(220,38,38,0.28)' : '0 4px 14px rgba(37,99,235,0.28)',
             '&:hover': { opacity: 0.88 }, transition: `opacity ${motion.durationFast}`,
+            ...(confirmDisabled && { opacity: 0.45, cursor: 'not-allowed', '&:hover': { opacity: 0.45 } }),
           }}>
             {confirmLabel}
           </Box>
