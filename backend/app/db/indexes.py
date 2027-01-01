@@ -171,6 +171,10 @@ async def create_indexes(db: AsyncIOMotorDatabase) -> None:
     await db.captures.create_index(
         [("tags", ASCENDING), ("org_id", ASCENDING)], name="capture_tags"
     )
+    # Every delete of a capture point looks its photos up by room. Without this each lookup read every capture.
+    await db.captures.create_index(
+        [("orgId", ASCENDING), ("roomId", ASCENDING)], name="capture_by_room", background=True
+    )
 
     # ── notifications ─────────────────────────────────────────────────────────
     await db.notifications.create_index(

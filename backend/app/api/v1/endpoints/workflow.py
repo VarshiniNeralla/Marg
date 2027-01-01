@@ -2874,6 +2874,95 @@ async def delete_capture_pin(pin_id: str, ctx: CallerContext, db: DB, _=Depends(
     return success_response(message="Capture pin deleted")
 
 
+@router.post("/floor-plans/{floor_plan_id}/pins/delete-many", summary="Delete many capture points of one floor at once")
+async def delete_capture_pins(
+    floor_plan_id: str, payload: dict[str, Any], ctx: CallerContext, db: DB,
+    _=Depends(require_permission("floorPlans", "delete")),
+):
+    """Deletes exactly the points listed in ``pinIds`` ("Delete all annotations" and deleting a floor plan).
+
+    Same effect as deleting them one by one: photos and points are copied to the recycle bin first, and the remaining
+    points are renumbered once at the end. Unless ``includeCaptured`` is true, a point that has photos is left alone and
+    reported in ``keptPinIds`` (someone may have added a photo since the list was made). Safe to repeat.
+    """
+    pin_ids = [p for p in (payload.get("pinIds") or []) if isinstance(p, str) and p]
+    if not pin_ids:
+        raise ValidationException("pinIds is required")
+    include_captured = payload.get("includeCaptured") is True
+    await _assert_id_in_scope(db, ctx, "floor_plans", floor_plan_id)
+    plan = await db["floor_plans"].find_one({"_id": _id_filter(floor_plan_id), "orgId": ctx.org_id}, {"floorId": 1})
+    here: list[dict[str, Any]] = [{"floorPlanId": floor_plan_id}]
+    if plan and plan.get("floorId"):
+        here.append({"floorId": plan["floorId"]})
+    any_id = [v for p in pin_ids for v in ([p, ObjectId(p)] if ObjectId.is_valid(p) else [p])]
+    pins = await db["capture_pins"].find({"orgId": ctx.org_id, "_id": {"$in": any_id}, "$or": here}).to_list(length=None)
+    if not pins:
+        return success_response(data={"deletedCount": 0, "keptPinIds": []}, message="Capture points already deleted")
+    for pin in pins:
+        await _assert_doc_in_scope(db, ctx, "capture_pins", pin)
+
+    def room_of(pin: dict[str, Any]) -> str:
+        return str(pin.get("roomId") or pin.get("room_id") or "")
+
+    # A room that another, not listed, point also uses stays, with its photos.
+    going = {p["_id"] for p in pins}
+    rooms = {room_of(p) for p in pins} - {""}
+    if rooms:
+        sharing = await db["capture_pins"].find(
+            {"orgId": ctx.org_id, "$or": here, "_id": {"$nin": list(going)}, "roomId": {"$in": list(rooms)}}, {"roomId": 1}
+        ).to_list(length=None)
+        rooms -= {str(p.get("roomId")) for p in sharing}
+    cap_ids = {c for p in pins for c in (p.get("captureIds") or p.get("capture_ids") or []) if isinstance(c, str) and c}
+    cap_any = [v for c in cap_ids for v in ([c, ObjectId(c)] if ObjectId.is_valid(c) else [c])]
+    captures = {c["_id"]: c for c in await db["captures"].find({"orgId": ctx.org_id, "_id": {"$in": cap_any}}).to_list(length=None)}
+    captures.update({
+        c["_id"]: c
+        for c in await db["captures"].find({"orgId": ctx.org_id, "roomId": {"$in": list(rooms)}}).to_list(length=None)
+    })
+    rooms_with_photos = {str(c.get("roomId") or "") for c in captures.values()} - {""}
+
+    kept: list[str] = []
+    if not include_captured:
+        def has_photos(pin: dict[str, Any]) -> bool:
+            return bool(pin.get("captureIds") or pin.get("capture_ids")) or room_of(pin) in rooms_with_photos
+        kept = [str(p["_id"]) for p in pins if has_photos(p)]
+        kept_rooms = {room_of(p) for p in pins if has_photos(p)}
+        pins = [p for p in pins if not has_photos(p)]
+        rooms -= kept_rooms
+        captures = {}
+
+    if _is_field_engineer(ctx) and captures:
+        await _assert_capture_ids_owned(
+            db, ctx, [str(c) for c in captures], await _resolve_user_display_name(db, ctx.user_id))
+
+    pin_of_capture = {c: str(p["_id"]) for p in pins for c in (p.get("captureIds") or p.get("capture_ids") or [])}
+    pin_of_room = {room_of(p): str(p["_id"]) for p in pins}
+    for cid, cap in captures.items():
+        owner = pin_of_capture.get(str(cid)) or pin_of_room.get(str(cap.get("roomId") or ""))
+        await _archive_captures(db, ctx, [cap], pin_ids=[owner] if owner else [])  # recycle bin: copy before delete
+        await db["captures"].delete_one({"_id": cid, "orgId": ctx.org_id})
+        await _release_capture_assets(db, ctx, cap.get("mediaAssets") or cap.get("media_assets") or [])
+        try:
+            await AIProgressService(db).purge_for_timeline(ctx.org_id, cid)
+            await ConstructionProgressService(db).purge_snapshots_citing_capture(ctx.org_id, cid)
+        except Exception:
+            logger.exception("Failed to purge progress analyses for capture {} during bulk point delete", cid)
+
+    if pins:
+        actor_name = await _resolve_user_display_name(db, ctx.user_id)
+        for pin in pins:
+            await recycle_bin.archive(
+                db, kind=recycle_bin.KIND_PIN, doc=pin, org_id=ctx.org_id, actor_id=ctx.user_id, actor_name=actor_name)
+        await db["rooms"].delete_many({
+            "orgId": ctx.org_id,
+            "_id": {"$in": [v for r in rooms for v in ([r, ObjectId(r)] if ObjectId.is_valid(r) else [r])]},
+        })
+        await db["capture_pins"].delete_many({"orgId": ctx.org_id, "_id": {"$in": [p["_id"] for p in pins]}})
+        for plan_id in {str(p.get("floorPlanId") or p.get("floor_plan_id") or "") for p in pins}:
+            await _resequence_pins_on_plan(db, ctx, plan_id)
+    return success_response(data={"deletedCount": len(pins), "keptPinIds": kept}, message="Capture points deleted")
+
+
 # ── Predefined labeled capture points (admin/manager) ───────────────────────
 
 @router.post(

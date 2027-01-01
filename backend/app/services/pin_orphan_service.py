@@ -18,6 +18,7 @@ from typing import Any
 
 from loguru import logger
 from motor.motor_asyncio import AsyncIOMotorDatabase
+from pymongo import UpdateOne
 
 from app.services.pin_integrity import floor_id_prefix_regex
 
@@ -440,33 +441,48 @@ async def resequence_pins_on_plan(
     org_id: str,
     floor_plan_id: str,
 ) -> None:
-    """Renumber pins on a floor plan to contiguous 1..N (stable sort by current seq)."""
+    """Renumber pins on a floor plan to contiguous 1..N (stable sort by current seq).
+
+    Two bulk writes, not three updates per point: with 85 points left that took about 28 s for ONE delete. Only
+    automatic names ("Pin 7") follow the number; a room someone named ("Lobby") keeps its name.
+    """
     if not floor_plan_id:
         return
     pins = await db["capture_pins"].find(
         {"orgId": org_id, "floorPlanId": floor_plan_id},
     ).sort("sequenceNumber", 1).to_list(length=2000)
     now = _utcnow()
-    seq = 0
-    for pin in pins:
-        seq += 1
-        pin_id = pin.get("_id") or pin.get("id")
-        if not pin_id:
-            continue
+    pin_ops: list[UpdateOne] = []
+    name_by_room: dict[str, str] = {}
+    for seq, pin in enumerate(pins, start=1):
         if int(pin.get("sequenceNumber") or 0) == seq:
             continue
-        room_id = pin.get("roomId") or pin.get("room_id")
-        new_name = f"Pin {seq}"
-        await db["capture_pins"].update_one(
-            {"_id": pin_id, "orgId": org_id},
+        pin_ops.append(UpdateOne(
+            {"_id": pin["_id"], "orgId": org_id},
             {"$set": {"sequenceNumber": seq, "sequence_number": seq, "updatedAt": now}},
-        )
+        ))
+        room_id = pin.get("roomId") or pin.get("room_id")
         if room_id:
-            await db["rooms"].update_one(
-                {"_id": str(room_id), "orgId": org_id},
-                {"$set": {"name": new_name, "updatedAt": now}},
-            )
-            await db["captures"].update_many(
-                {"orgId": org_id, "roomId": str(room_id)},
-                {"$set": {"roomName": new_name, "updatedAt": now}},
-            )
+            name_by_room[str(room_id)] = f"Pin {seq}"
+    if pin_ops:
+        await db["capture_pins"].bulk_write(pin_ops, ordered=False)
+    if not name_by_room:
+        return
+    automatic = {"$regex": r"^Pin \d+$"}
+    room_ids = list(name_by_room)
+    rooms = await db["rooms"].find(
+        {"_id": {"$in": room_ids}, "orgId": org_id, "name": automatic}, {"_id": 1}
+    ).to_list(length=None)
+    if rooms:
+        await db["rooms"].bulk_write([
+            UpdateOne({"_id": r["_id"], "orgId": org_id}, {"$set": {"name": name_by_room[str(r["_id"])], "updatedAt": now}})
+            for r in rooms
+        ], ordered=False)
+    caps = await db["captures"].find(
+        {"orgId": org_id, "roomId": {"$in": room_ids}, "roomName": automatic}, {"_id": 1, "roomId": 1}
+    ).to_list(length=None)
+    if caps:
+        await db["captures"].bulk_write([
+            UpdateOne({"_id": c["_id"], "orgId": org_id}, {"$set": {"roomName": name_by_room[str(c["roomId"])], "updatedAt": now}})
+            for c in caps
+        ], ordered=False)

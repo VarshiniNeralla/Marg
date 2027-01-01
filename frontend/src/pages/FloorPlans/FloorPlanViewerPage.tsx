@@ -8,7 +8,7 @@ import {
   CloudOffRounded, KeyboardArrowDownRounded, AddLocationAltRounded, CheckRounded,
   PublishRounded, VisibilityRounded, VisibilityOffRounded, ContentCopyRounded, EditLocationAltRounded,
   DeleteOutlineRounded, MapRounded, CheckCircleRounded, RadioButtonUncheckedRounded,
-  Rotate90DegreesCwRounded,
+  Rotate90DegreesCwRounded, WrongLocationRounded,
 } from '@mui/icons-material';
 import {
   loadPlanRotation, nextRotation, rotatedSize, savePlanRotation, svgRotation, toPlanPoint, toViewPoint, type PlanRotation,
@@ -21,6 +21,7 @@ import type { MockRoomMarker } from '@/data/mockData';
 import type { WfCapturePin } from '@store/workflowStore';
 import { useDeviceType, usesCameraCapture } from '@/hooks/useDeviceType';
 import { enqueueFileUpload } from '@store/fileUploadQueue';
+import { pendingUploadPins } from '@store/pendingUploadRegistry';
 import CapturePinMarker from '@features/capturePins/CapturePinMarker';
 import PendingPinMarker from '@/features/capturePins/PendingPinMarker';
 import PointCountBadge from '@/features/capturePins/PointCountBadge';
@@ -246,6 +247,23 @@ export default function FloorPlanViewerPage() {
     return source.map(p => ({ ...p, captureIds: pinCaptureIdsForUser(p.captureIds, ownCaptureIds) }));
   }, [allPins, floorPlan, floorId, ownCaptureIds]);
   const pinsVisible = floorPlan?.pinsVisible !== false;
+
+  // "Delete all annotations": every point of this floor, also those on an older plan record of it (they would show up
+  // again as soon as the newer plan had no points).
+  const floorPoints = useMemo(() => {
+    const plans = new Set(floorPlans.filter(fp => fp.floorId === floorId).map(fp => fp.id));
+    return allPins.filter(p => p.floorId === floorId || plans.has(p.floorPlanId));
+  }, [allPins, floorPlans, floorId]);
+  // A photo still uploading from this device counts as a photo.
+  const uploading = pendingUploadPins();
+  const hasPhotos = (p: WfCapturePin) => (p.captureIds?.length ?? 0) > 0 || uploading.has(p.id);
+  const pointsWithPhotos = floorPoints.filter(hasPhotos);
+  const photosOnPoints = pointsWithPhotos.reduce((n, p) => n + p.captureIds.length, 0);
+  const deleteCapturePins = useWorkflowStore(s => s.deleteCapturePins);
+  const [deleteAllOpen, setDeleteAllOpen] = useState(false);
+  const [deleteAllPhotos, setDeleteAllPhotos] = useState(false);
+  const openDeleteAll = () => { setDeleteAllPhotos(false); setDeleteAllOpen(true); };
+  const deleteAllCount = deleteAllPhotos ? floorPoints.length : floorPoints.length - pointsWithPhotos.length;
 
   // Free-place capture pins on Floor Plans are for managers/admins only.
   // Field engineers capture via Capture Workflow, not this viewer.
@@ -1890,6 +1908,28 @@ export default function FloorPlanViewerPage() {
                 </Typography>
               </Box>
             )}
+            {floorPlan && canAnnotate && floorPoints.length > 0 && (
+              <Box
+                role="button"
+                aria-label="Delete all annotations"
+                title="Delete all annotations on this floor"
+                onClick={openDeleteAll}
+                sx={{
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  gap: { xs: 0, sm: 0.75 },
+                  px: { xs: 0.75, sm: 1.5 }, py: 0.75,
+                  minWidth: { xs: 34, sm: 'auto' }, height: { xs: 34, sm: 'auto' },
+                  borderRadius: '9px', border: `1.5px solid ${P.border}`,
+                  color: P.muted, cursor: 'pointer', whiteSpace: 'nowrap', transition: T,
+                  '&:hover': { borderColor: '#ef4444', color: '#ef4444', backgroundColor: 'rgba(239,68,68,0.06)' },
+                }}
+              >
+                <WrongLocationRounded sx={{ fontSize: 15 }} />
+                <Typography component="span" sx={{ display: { xs: 'none', sm: 'inline' }, fontSize: '0.8125rem', fontWeight: 600, ml: 0.75 }}>
+                  Delete all annotations
+                </Typography>
+              </Box>
+            )}
             {floorPlan && canAnnotate && (
               <Box
                 onClick={() => setDeletePlanOpen(true)}
@@ -2093,6 +2133,45 @@ export default function FloorPlanViewerPage() {
           setSelectedPinId(null);
         }}
       />
+
+      <ConfirmDialog
+        open={deleteAllOpen}
+        title="Delete all annotations?"
+        description={deleteAllCount === 0
+          ? `Every point on ${floor?.label ?? 'this floor'} has photos, so nothing is deleted unless you tick the box below.`
+          : `${deleteAllCount} point${deleteAllCount === 1 ? '' : 's'} will be removed from ${floor?.label ?? 'this floor'}. `
+          + 'The floor plan stays. Deleted points cannot be brought back.'
+          + (pointsWithPhotos.length && !deleteAllPhotos
+            ? ` ${pointsWithPhotos.length} point${pointsWithPhotos.length === 1 ? ' has' : 's have'} photos and will be kept.` : '')
+        }
+        confirmLabel={`Delete ${deleteAllCount} point${deleteAllCount === 1 ? '' : 's'}`}
+        confirmDisabled={deleteAllCount === 0}
+        destructive
+        onCancel={() => setDeleteAllOpen(false)}
+        onConfirm={() => {
+          setDeleteAllOpen(false);
+          if (!floorPlan) return;
+          const doomed = deleteAllPhotos ? floorPoints : floorPoints.filter(p => !hasPhotos(p));
+          deleteCapturePins(floorPlan.id, doomed.map(p => p.id));
+          setSelectedPinId(null);
+          setPublishToast(`Deleted ${doomed.length} annotation${doomed.length === 1 ? '' : 's'}`);
+        }}
+      >
+        {pointsWithPhotos.length > 0 && (
+          <Box component="label" sx={{ display: 'flex', alignItems: 'flex-start', gap: 1, mt: 1.5, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={deleteAllPhotos}
+              onChange={e => setDeleteAllPhotos(e.target.checked)}
+              style={{ marginTop: 4 }}
+            />
+            <Typography sx={{ fontSize: '0.875rem', color: P.strong, lineHeight: 1.5 }}>
+              {`Also delete the ${pointsWithPhotos.length} point${pointsWithPhotos.length === 1 ? '' : 's'} with photos, `
+                + `and ${photosOnPoints} photo${photosOnPoints === 1 ? '' : 's'}. Photos stay in the Recycle Bin for 30 days.`}
+            </Typography>
+          </Box>
+        )}
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={deletePlanOpen}

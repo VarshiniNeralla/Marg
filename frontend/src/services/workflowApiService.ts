@@ -1,6 +1,7 @@
 import apiClient from './apiClient';
 import type { ApiResponse, PaginatedResponse } from '@/types/dto';
 import type { WorkflowDataState } from '@store/workflowStore';
+import { removeTombstones } from '@store/tombstones';
 import type {
   MockAuditLog,
   MockCapture,
@@ -241,6 +242,14 @@ export const workflowApiService = {
 
   async deleteCapturePin(id: string): Promise<void> {
     await apiClient.delete(`/pins/${id}`);
+  },
+
+  /** Delete many points of one floor in one request. Points the server kept (they have photos) come back on the next load. */
+  async deleteCapturePins(floorPlanId: string, pinIds: string[], includeCaptured: boolean): Promise<void> {
+    const res = await getData<{ keptPinIds?: string[] }>(
+      apiClient.post(`/floor-plans/${floorPlanId}/pins/delete-many`, { pinIds, includeCaptured }),
+    );
+    if (res?.keptPinIds?.length) removeTombstones(...res.keptPinIds);
   },
 
   async createPredefinedPin(

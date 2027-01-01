@@ -18,7 +18,7 @@ import { addTombstones, tombstoneMap, tombstoneSet, clearTombstones } from './to
 import { useAuthStore, isFieldEngineer, isManagerOrAdmin } from './authStore';
 import { findOwnFloorPlanTour } from '@/utils/captureOwnership';
 import { pendingUploadPins, removePendingUploadPin } from './pendingUploadRegistry';
-import { enqueueWrite, isCreatePending, cancelWritesForEntityIds, cancelPendingDeletesForEntityIds, SYNC_ERROR_EVENT as WRITE_QUEUE_SYNC_ERROR_EVENT, type WriteOpName } from './writeQueue';
+import { enqueueWrite, isCreatePending, cancelWritesForEntityIds, cancelPendingDeletesForEntityIds, isPinWritePending, SYNC_ERROR_EVENT as WRITE_QUEUE_SYNC_ERROR_EVENT, type WriteOpName } from './writeQueue';
 import { isLiveUploadedTour } from './tourFilters';
 import { formatPinLocationLabel } from '@/utils/pinLabels';
 import { resolveCapturedAt } from './safeFileCopy';
@@ -470,6 +470,8 @@ interface WorkflowState {
    */
   discardStitchFailedCapture: (pinId: string, stitchJobId: string) => void;
   deleteCapturePin: (id: string) => void;
+  /** Delete these points (and their photos) of one floor plan in a single request. */
+  deleteCapturePins: (floorPlanId: string, ids: string[]) => void;
   /** Drop empty free-place pins on a floor (accidental plan taps), keep labeled layout. */
   pruneEmptyFreeplacePinsOnFloor: (floorId: string) => number;
   publishFloorPlanTour: (floorPlanId: string, pinIds?: string[], opts?: { silent?: boolean; addOnly?: boolean }) => PublishFloorPlanTourResult;
@@ -2099,7 +2101,7 @@ export const useWorkflowStore = create<WorkflowState>()(
 
     const pinsOnPlan = get().capturePins.filter(p => p.floorPlanId === id);
     // Remove pins first so resequence/API mirrors stay consistent.
-    pinsOnPlan.forEach(p => get().deleteCapturePin(p.id));
+    get().deleteCapturePins(id, pinsOnPlan.map(p => p.id));
 
     addTombstones(id);
     set(s => ({
@@ -2213,6 +2215,14 @@ export const useWorkflowStore = create<WorkflowState>()(
   },
 
   async copyPinsFromFloor({ targetFloorId, sourceFloorId, targetFloorPlanId, sourceFloorPlanId }) {
+    // The server copies what IT has. Points still on their way there would be missed (or the import refused with an
+    // unhelpful error), so say what is going on instead.
+    const waiting = get().capturePins.filter(p =>
+      p.floorId === sourceFloorId && p.flatName && p.roomName && isPinWritePending(p.id)).length;
+    if (waiting) {
+      const label = get().floors.find(f => f.id === sourceFloorId)?.label ?? 'That floor';
+      throw new Error(`${label} still has ${waiting} point${waiting === 1 ? '' : 's'} being saved. Please wait a moment and try again.`);
+    }
     const { workflowApiService } = await import('@/services/workflowApiService');
     // Server copy-from deletes empty target pins. Drop any pending client deletes
     // for those pins so we don't spam DELETE → 404 after the import.
@@ -2843,6 +2853,52 @@ export const useWorkflowStore = create<WorkflowState>()(
       set, 'capture_pin_deleted', 'capture_pin', id, `Pin ${pin.sequenceNumber}`, pin.projectId ?? null,
       `Deleted pin ${pin.sequenceNumber} (${id}) on floor plan ${pin.floorPlanId}` +
         (pin.captureIds.length ? ` with capture(s) ${pin.captureIds.join(', ')}` : ' (no captures)'),
+    );
+  },
+
+  deleteCapturePins(floorPlanId, ids) {
+    const actor = useAuthStore.getState().user;
+    if (isFieldEngineer(actor) || !isManagerOrAdmin(actor)) return;
+    const wanted = new Set(ids);
+    const pins = get().capturePins.filter(p => wanted.has(p.id));
+    if (!pins.length) return;
+    const pinIds = pins.map(p => p.id);
+    const captureIds = pins.flatMap(p => p.captureIds ?? []);
+    // Same order as deleteCapturePin: tombstones first, then drop unsent changes for these points.
+    addTombstones(...pinIds, ...captureIds);
+    cancelWritesForEntityIds(...pinIds, ...pins.map(p => p.roomId));
+    cancelPendingDeletesForEntityIds(...pinIds);
+    for (const id of pinIds) {
+      removePendingUploadPin(id);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('workflow:capture-pin-deleted', { detail: { pinId: id } }));
+      }
+    }
+    set(s => {
+      const left = s.capturePins.filter(p => !wanted.has(p.id));
+      const stillUsed = new Set(left.map(p => p.roomId));
+      const rooms = new Set(pins.map(p => p.roomId).filter(r => r && !stillUsed.has(r)));
+      const ownCaptures = new Set(captureIds);
+      const gone = new Set(s.captures.filter(c => ownCaptures.has(c.id) || rooms.has(c.roomId)).map(c => c.id));
+      const plans = new Set(pins.map(p => p.floorPlanId));
+      const next = new Map<string, number>();
+      return {
+        capturePins: [...left].sort((a, b) => a.sequenceNumber - b.sequenceNumber).map(p => {
+          if (!plans.has(p.floorPlanId)) return p;
+          const seq = (next.get(p.floorPlanId) ?? 0) + 1;
+          next.set(p.floorPlanId, seq);
+          return p.sequenceNumber === seq ? p : { ...p, sequenceNumber: seq };
+        }),
+        rooms: s.rooms.filter(r => !rooms.has(r.id)),
+        captures: s.captures.filter(c => !gone.has(c.id)),
+        tours: s.tours.filter(t => !t.captureId || !gone.has(t.captureId)),
+      };
+    });
+    mirrorApi('deleteCapturePins', [floorPlanId, pinIds, captureIds.length > 0]);
+    pushAudit(
+      set, 'capture_pin_deleted', 'capture_pin', floorPlanId, `${pins.length} points`, pins[0].projectId ?? null,
+      `Deleted ${pins.length} capture point${pins.length === 1 ? '' : 's'} on floor plan ${floorPlanId}`
+        + (captureIds.length ? ` with ${captureIds.length} capture(s)` : ' (no captures)'),
     );
   },
 
