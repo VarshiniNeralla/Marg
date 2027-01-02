@@ -110,7 +110,7 @@ export default function RemovePlansDialog({ open, onClose, towerId }: { open: bo
           <Button
             onClick={run} variant="contained" disabled={busy || going.length === 0} data-testid="remove-plans-run"
             startIcon={busy ? <CircularProgress size={14} color="inherit" /> : undefined}
-            sx={{ borderRadius: '8px', textTransform: 'none', backgroundColor: colors.danger, boxShadow: 'none', '&:hover': { backgroundColor: colors.danger, opacity: 0.9 } }}
+            sx={{ borderRadius: '8px', textTransform: 'none', background: colors.danger, color: '#fff', boxShadow: 'none', '&:hover': { background: colors.danger, opacity: 0.9 } }}
           >
             {busy ? 'Removing…' : `Remove ${count(going.length, 'plan')}`}
           </Button>
