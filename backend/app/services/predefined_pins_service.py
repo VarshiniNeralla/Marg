@@ -613,7 +613,7 @@ class PredefinedPinsService:
                 if flat and room:
                     preserved_fr_keys.add(f"{flat}|{room}")
                 continue
-            if pin.get("isPredefined") or (
+            if pin.get("isPredefined") or pin.get("layoutOutdated") or (
                 pin.get("flatName") and pin.get("roomName") and not caps
             ):
                 await self._db["capture_pins"].delete_one({"_id": pin["_id"], "orgId": org_id})
@@ -774,12 +774,19 @@ class PredefinedPinsService:
             },
         )
         # Strip labels from pins that have no captures so admin must re-place.
+        empty = {
+            "orgId": org_id,
+            "floorPlanId": floor_plan_id,
+            "$or": [{"captureIds": {"$size": 0}}, {"captureIds": {"$exists": False}}],
+        }
+        # Remember which ones were a layout: without their names an import could not tell them from points someone
+        # has just tapped, and would leave them standing among the new ones.
         await self._db["capture_pins"].update_many(
-            {
-                "orgId": org_id,
-                "floorPlanId": floor_plan_id,
-                "$or": [{"captureIds": {"$size": 0}}, {"captureIds": {"$exists": False}}],
-            },
+            {**empty, "$and": [{"$or": [{"isPredefined": True}, {"roomName": {"$nin": [None, ""]}}]}]},
+            {"$set": {"layoutOutdated": True}},
+        )
+        await self._db["capture_pins"].update_many(
+            empty,
             {
                 "$unset": {
                     "flatName": "",
