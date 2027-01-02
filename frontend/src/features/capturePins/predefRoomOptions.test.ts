@@ -38,3 +38,16 @@ describe('flatOptionsForProject', () => {
     expect(roomOptionsForFlat('Common Area')).not.toEqual(roomOptionsForFlat('Flat 01'));
   });
 });
+
+describe('room names added for annotation', () => {
+  it('are offered in flats and common areas, once each, with Others still last', () => {
+    const flat = roomOptionsForFlat('Flat 01');
+    const common = roomOptionsForFlat('Common Area');
+    expect(flat).toEqual(expect.arrayContaining(['Home Theatre', 'PWD Room', 'Room - 1', 'Room - 2', 'Room - 3', 'Room - 4', 'Toilet']));
+    expect(common).toEqual(expect.arrayContaining(['Multipurpose', 'Reception', 'Lounge', 'FCC', 'Seating Area', 'Landscape', 'Toilet']));
+    for (const list of [flat, common]) {
+      expect(new Set(list).size).toBe(list.length);
+      expect(list[list.length - 1]).toBe('Others');
+    }
+  });
+});
