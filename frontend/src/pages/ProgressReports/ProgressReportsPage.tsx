@@ -1,3 +1,4 @@
+import { useStickyPage, useStickyState } from '@/hooks/useStickyPage';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Box,
@@ -178,9 +179,9 @@ const P = {
 export default function ProgressReportsPage() {
   const user = useAuthStore(s => s.user);
   const location = useLocation();
-  const [query, setQuery] = useState('');
-  const [debouncedQuery, setDebouncedQuery] = useState('');
-  const [page, setPage] = useState(1);
+  const [query, setQuery] = useStickyState('progress-reports-search', '');
+  const [debouncedQuery, setDebouncedQuery] = useState(query.trim());
+  const [page, setPage] = useStickyPage('progress-reports', debouncedQuery);
   const [loading, setLoading] = useState(true);
   const [items, setItems] = useState<ProgressReportSummary[]>([]);
   const [total, setTotal] = useState(0);
@@ -194,10 +195,6 @@ export default function ProgressReportsPage() {
     const t = window.setTimeout(() => setDebouncedQuery(query.trim()), 250);
     return () => window.clearTimeout(t);
   }, [query]);
-
-  useEffect(() => {
-    setPage(1);
-  }, [debouncedQuery]);
 
   const loadReports = useCallback(async () => {
     setLoading(true);
@@ -238,8 +235,8 @@ export default function ProgressReportsPage() {
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   useEffect(() => {
-    if (page > totalPages) setPage(totalPages);
-  }, [page, totalPages]);
+    if (!loading && total > 0 && page > totalPages) setPage(totalPages);
+  }, [loading, total, page, totalPages, setPage]);
 
   const isSearching = debouncedQuery.length > 0;
   const emptyTitle = isSearching ? 'No matching reports' : 'No progress reports yet';

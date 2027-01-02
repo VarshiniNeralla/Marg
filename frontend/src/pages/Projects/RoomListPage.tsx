@@ -1,3 +1,4 @@
+import { useStickyPage } from '@/hooks/useStickyPage';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { Box, Typography, Grid, Chip, Dialog, DialogTitle, DialogContent, DialogActions, TextField, Button, MenuItem, Pagination } from '@mui/material';
@@ -54,7 +55,7 @@ export default function RoomListPage() {
 
   const [open, setOpen] = useState(false);
   const [roomForm, setRoomForm] = useState({ name: '', type: 'bedroom' as WfRoom['type'] });
-  const [capturePage, setCapturePage] = useState(1);
+  const [capturePage, setCapturePage] = useStickyPage(`floor-captures:${floorId}`);
 
   const floorCaptures = useMemo(() => {
     if (!floor) return [] as MockCapture[];
@@ -65,10 +66,6 @@ export default function RoomListPage() {
       return tb.localeCompare(ta);
     });
   }, [floor, rooms, captures, capturePins]);
-
-  useEffect(() => {
-    setCapturePage(1);
-  }, [floorId]);
 
   if (!project || !tower || !floor) return <Box sx={{ p: 4, color: colors.textMuted }}>Floor not found.</Box>;
 

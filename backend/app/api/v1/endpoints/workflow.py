@@ -33,7 +33,7 @@ from app.services.cloudinary_service import (
     delete_media_assets,
 )
 from app.services.room_map_service import RoomMapService, schedule_room_map_extraction
-from app.services import recycle_bin, workspace_snapshot
+from app.services import recycle_bin, tower_import_service, workspace_snapshot
 from app.services.ai_progress_service import AIProgressService
 from app.services.construction_progress_service import ConstructionProgressService
 from app.services.predefined_pins_service import PredefinedPinsService
@@ -3113,18 +3113,6 @@ _PLAN_IDENTITY_FIELDS = {
 }
 
 
-async def _labeled_pin_count(db: AsyncIOMotorDatabase, org_id: str, plan: dict[str, Any]) -> int:
-    plan_ids = {str(plan.get("_id") or ""), str(plan.get("id") or "")} - {""}
-    if not plan_ids:
-        return 0
-    return await db["capture_pins"].count_documents({
-        "orgId": org_id,
-        "floorPlanId": {"$in": list(plan_ids)},
-        "flatName": {"$exists": True, "$nin": [None, ""]},
-        "roomName": {"$exists": True, "$nin": [None, ""]},
-    })
-
-
 @router.post("/towers/{tower_id}/remove-floor-plans", summary="Remove many floor plans of one tower")
 async def remove_tower_floor_plans(
     tower_id: str, payload: dict[str, Any], ctx: CallerContext, db: DB,
@@ -3141,6 +3129,9 @@ async def remove_tower_floor_plans(
         raise ValidationException("floorPlanIds is required")
     include_captured = payload.get("includeCaptured") is True
     await _assert_id_in_scope(db, ctx, "towers", tower_id)
+    if running := await tower_import_service.active_job_touching(db, ctx.org_id, tower_id):
+        raise ValidationException(
+            tower_import_service.busy_message(running, "Wait for that to finish before removing floor plans."))
     removed: list[str] = []
     kept: list[str] = []
     pins_removed: list[str] = []
@@ -3197,160 +3188,154 @@ async def import_tower_layout(
     _floors=Depends(require_permission("floors", "create")),
 ):
     """Import all floor plans and labelled capture points of one tower into another, floor by floor (matched by
-    floor number).
+    floor number), within this request. Kept for pages opened before background copying existed; see /tower-imports.
 
     Additive only: a target floor that already has a floor plan or any capture point is left exactly as it is
     (reported under ``skipped``); a missing target floor is created. Running it again therefore adds nothing new.
     The copy reuses the source drawing file, so deleting one plan never removes the file the other still uses (see
     recycle_bin._asset_still_used).
     """
-    if target_tower_id == source_tower_id:
-        raise ValidationException("Choose a different tower to import from")
-    org_id = ctx.org_id
-    target = await db["towers"].find_one({"_id": _id_filter(target_tower_id), "orgId": org_id})
-    source = await db["towers"].find_one({"_id": _id_filter(source_tower_id), "orgId": org_id})
-    if not target:
-        raise NotFoundException("tower", target_tower_id)
-    if not source:
-        raise NotFoundException("tower", source_tower_id)
-    await _assert_doc_in_scope(db, ctx, "towers", target)
-    await _assert_doc_in_scope(db, ctx, "towers", source)
-    project_id = str(target.get("projectId") or "")
-    if project_id and str(source.get("projectId") or "") not in ("", project_id):
-        raise ValidationException("Towers can only be imported from the same project")
-
-    def _num(f: dict[str, Any]) -> Optional[int]:
-        try:
-            return int(f.get("number"))
-        except (TypeError, ValueError):
-            return None
-
-    source_floors = await db["floors"].find({"orgId": org_id, "towerId": source_tower_id}).to_list(length=2000)
-    only_numbers: Optional[set[int]] = None
+    source, target, project_id = await _import_towers(db, ctx, source_tower_id, target_tower_id)
+    if await tower_import_service.active_job_touching(db, ctx.org_id, target_tower_id):
+        raise ValidationException("This tower is already being copied in the background. Wait for it to finish.")
+    source_floors = await db["floors"].find({"orgId": ctx.org_id, "towerId": source_tower_id}).to_list(length=None)
+    number_of = tower_import_service.floor_number
     raw_numbers = (payload or {}).get("floorNumbers")
     if isinstance(raw_numbers, list):
         only_numbers = {int(n) for n in raw_numbers if str(n).lstrip("-").isdigit()}
-    if only_numbers is not None:
-        # The browser sends the tower a few floors at a time so no single request runs long enough to be cut off.
-        source_floors = [f for f in source_floors if _num(f) in only_numbers]
-    target_floors = await db["floors"].find({"orgId": org_id, "towerId": target_tower_id}).to_list(length=2000)
-    target_by_number = {n: f for f in target_floors if (n := _num(f)) is not None}
-    pins_service = PredefinedPinsService(db)
-    created_by = getattr(ctx, "user_id", None) or getattr(ctx, "email", None)
+        source_floors = [f for f in source_floors if number_of(f) in only_numbers]
     display_name = await _resolve_user_display_name(db, ctx.user_id)
 
-    touched_floors: list[dict[str, Any]] = []
-    new_plans: list[dict[str, Any]] = []
-    new_pins: list[dict[str, Any]] = []
-    imported: list[dict[str, Any]] = []
-    skipped: list[dict[str, Any]] = []
-    floors_created = 0
-
-    for src_floor in sorted(source_floors, key=lambda f: (_num(f) is None, _num(f) or 0)):
-        number = _num(src_floor)
-        label = str(src_floor.get("label") or (f"Floor {number}" if number is not None else "Floor"))
-        src_floor_id = str(src_floor.get("id") or src_floor.get("_id") or "")
-        if number is None or not src_floor_id:
-            continue
+    data: dict[str, Any] = {"floors": [], "floorPlans": [], "pins": [], "imported": [], "skipped": [], "floorsCreated": 0}
+    for src_floor in sorted(source_floors, key=lambda f: (number_of(f) is None, number_of(f) or 0)):
         try:
-            plans = await db["floor_plans"].find({"orgId": org_id, "floorId": src_floor_id}).sort("createdAt", -1).to_list(length=50)
-            if not plans:
-                continue  # nothing to import for this floor
-            best, best_count = plans[0], -1
-            for plan in plans:
-                count = await _labeled_pin_count(db, org_id, plan)
-                if count > best_count:
-                    best, best_count = plan, count
-            src_plan_id = str(best.get("id") or best.get("_id") or "")
-
-            tgt_floor = target_by_number.get(number)
-            if tgt_floor:
-                tgt_floor_id = str(tgt_floor.get("id") or tgt_floor.get("_id") or "")
-                if await db["floor_plans"].find_one({"orgId": org_id, "floorId": tgt_floor_id}, {"_id": 1}):
-                    skipped.append({"floor": label, "reason": "already has a floor plan"})
-                    continue
-                if await db["capture_pins"].find_one({"orgId": org_id, "floorId": tgt_floor_id}, {"_id": 1}):
-                    skipped.append({"floor": label, "reason": "already has capture points"})
-                    continue
-            else:
-                tgt_floor_id = f"{target_tower_id}-f{number}-{ObjectId()}"
-                tgt_floor = await _upsert(db, "floors", {
-                    "id": tgt_floor_id, "towerId": target_tower_id, "number": number, "label": label,
-                    **({"projectId": project_id} if project_id else {}),
-                }, ctx)
-                target_by_number[number] = tgt_floor
-                floors_created += 1
-            tgt_label = str(tgt_floor.get("label") or label)
-
-            plan_id = str(ObjectId())
-            payload = {k: v for k, v in best.items() if k not in _PLAN_IDENTITY_FIELDS}
-            payload.update({
-                "id": plan_id,
-                "towerId": target_tower_id,
-                "floorId": tgt_floor_id,
-                "floorLabel": tgt_label,
-                "pinsVisible": True,
-                "pinLayoutStatus": "draft",
-                "needsReannotate": False,
-                "copiedFromFloorPlanId": src_plan_id,
-            })
-            if project_id:
-                payload["projectId"] = project_id
-            elif best.get("projectId"):
-                payload["projectId"] = best.get("projectId")
-            _stamp_uploader(payload, display_name)
-            plan_doc = await _upsert(db, "floor_plans", payload, ctx)
-            await db["floors"].update_one(
-                {"orgId": org_id, "_id": _id_filter(tgt_floor_id)},
-                {"$set": {"floorPlanId": plan_id, "updatedAt": _now()}},
+            done = await tower_import_service.copy_floor(
+                db, org_id=ctx.org_id, source_floor=src_floor, target_tower_id=target_tower_id, project_id=project_id,
+                created_by=str(ctx.user_id or ""), display_name=display_name,
             )
-            new_plans.append(plan_doc)
-            tgt_floor = {**tgt_floor, "floorPlanId": plan_id}
-            touched_floors.append(_serialise(dict(tgt_floor)))
-
-            pin_count = 0
-            note = ""
-            if best_count > 0:
-                try:
-                    res = await pins_service.copy_pins_from_floor(
-                        org_id=org_id,
-                        target_floor_id=tgt_floor_id,
-                        source_floor_id=src_floor_id,
-                        created_by=created_by,
-                        target_floor_plan_id=plan_id,
-                        source_floor_plan_id=src_plan_id,
-                    )
-                    pins = res.get("pins") or []
-                    new_pins.extend(pins)
-                    pin_count = len(pins)
-                except ValueError as exc:
-                    note = str(exc)
-                    logger.warning("tower import: pins not copied for floor {}: {}", label, exc)
-            imported.append({"floor": label, "pins": pin_count, **({"note": note} if note else {})})
         except Exception as exc:  # one floor failing must not stop the rest
-            logger.exception("tower import failed for floor {}", label)
-            skipped.append({"floor": label, "reason": f"failed: {exc}"})
+            logger.exception("tower import failed for floor {}", src_floor.get("label"))
+            data["skipped"].append({"floor": str(src_floor.get("label") or "Floor"), "reason": f"failed: {exc}"})
+            continue
+        if done["status"] == "skipped":
+            data["skipped"].append({"floor": done["floor"], "reason": done["reason"]})
+        elif done["status"] == "copied":
+            data["floorsCreated"] += int(done["floorCreated"])
+            data["floors"].append(_serialise(done["floorDoc"]))
+            data["floorPlans"].append(_serialise(done["plan"]))
+            pins = await db["capture_pins"].find(
+                {"orgId": ctx.org_id, "floorPlanId": done["plan"]["id"]}).sort("sequenceNumber", 1).to_list(length=None)
+            data["pins"].extend(_serialise(p) for p in pins)
+            data["imported"].append({"floor": done["floor"], "pins": done["pins"]})
+    return success_response(data=data, message="Floor plans and capture points imported")
 
-    if floors_created:
-        await db["towers"].update_one(
-            {"_id": _id_filter(target_tower_id), "orgId": org_id}, {"$inc": {"floors": floors_created}}
-        )
-        if project_id:
-            await db["projects"].update_one(
-                {"_id": _id_filter(project_id), "orgId": org_id}, {"$inc": {"floors": floors_created}}
-            )
 
-    return success_response(
-        data={
-            "floors": touched_floors,
-            "floorPlans": new_plans,
-            "pins": new_pins,
-            "imported": imported,
-            "skipped": skipped,
-            "floorsCreated": floors_created,
-        },
-        message="Floor plans and capture points imported",
+async def _import_towers(
+    db: AsyncIOMotorDatabase, ctx: CallerContext, source_tower_id: str, target_tower_id: str,
+) -> tuple[dict[str, Any], dict[str, Any], str]:
+    """Both towers and their project id, after checking that this person may copy one into the other."""
+    if target_tower_id == source_tower_id:
+        raise ValidationException("Choose a different tower to import from")
+    found = []
+    for tower_id in (source_tower_id, target_tower_id):
+        tower = await db["towers"].find_one({"_id": _id_filter(tower_id), "orgId": ctx.org_id})
+        if not tower:
+            raise NotFoundException("tower", tower_id)
+        await _assert_doc_in_scope(db, ctx, "towers", tower)
+        found.append(tower)
+    source, target = found
+    project_id = str(target.get("projectId") or "")
+    if project_id and str(source.get("projectId") or "") not in ("", project_id):
+        raise ValidationException("Towers can only be imported from the same project")
+    return source, target, project_id
+
+
+@router.post("/tower-imports", status_code=status.HTTP_202_ACCEPTED, summary="Copy a tower into another in the background")
+async def start_tower_import(
+    payload: dict[str, Any], ctx: CallerContext, db: DB,
+    _plans=Depends(require_permission("floorPlans", "create")),
+    _floors=Depends(require_permission("floors", "create")),
+):
+    source_id, target_id = payload.get("sourceTowerId"), payload.get("targetTowerId")
+    if not isinstance(source_id, str) or not isinstance(target_id, str) or not source_id or not target_id:
+        raise ValidationException("sourceTowerId and targetTowerId are required")
+    source, target, project_id = await _import_towers(db, ctx, source_id, target_id)
+    job = await tower_import_service.TowerImportService(db).start(
+        org_id=ctx.org_id, project_id=project_id, source=source, target=target, user_id=ctx.user_id,
+        user_name=await _resolve_user_display_name(db, ctx.user_id),
     )
+    return success_response(data=tower_import_service.serialize_job(job), message="Copy started")
+
+
+@router.get("/tower-imports", summary="Tower copies that are running or ended in the last day")
+async def list_tower_imports(ctx: CallerContext, db: DB, _=Depends(require_permission("floorPlans", "create"))):
+    jobs = await tower_import_service.TowerImportService(db).list(ctx.org_id, await _manager_project_ids(db, ctx))
+    return success_response(data=[tower_import_service.serialize_job(j) for j in jobs], message="Tower copies")
+
+
+async def _points_copy_request(
+    db: AsyncIOMotorDatabase, ctx: CallerContext, payload: dict[str, Any],
+) -> tuple[dict[str, Any], list[str], str, bool]:
+    """Source floor, target floor ids, preferred source plan and mode of a point copy, after checking access."""
+    source_id = str(payload.get("sourceFloorId") or "").strip()
+    target_ids = list(dict.fromkeys(str(t).strip() for t in (payload.get("targetFloorIds") or []) if str(t).strip()))
+    if not source_id:
+        raise ValidationException("sourceFloorId is required")
+    if not target_ids:
+        raise ValidationException("Choose at least one floor to copy the points to")
+    if len(target_ids) > 300:
+        raise ValidationException("Copy to at most 300 floors at a time")
+    for floor_id in [source_id, *target_ids]:
+        await _assert_id_in_scope(db, ctx, "floors", floor_id)
+    source = await _floor_by_id(db, ctx.org_id, source_id)
+    if not source:
+        raise NotFoundException("floor", source_id)
+    return source, target_ids, str(payload.get("sourceFloorPlanId") or "").strip(), payload.get("replaceExisting") is True
+
+
+async def _floor_by_id(db: AsyncIOMotorDatabase, org_id: str, floor_id: str) -> Optional[dict[str, Any]]:
+    return await db["floors"].find_one({"orgId": org_id, "_id": _id_filter(floor_id)}) \
+        or await db["floors"].find_one({"orgId": org_id, "id": floor_id})
+
+
+@router.post(
+    "/floor-pins/copy-jobs", status_code=status.HTTP_202_ACCEPTED,
+    summary="Copy the labelled points of one floor onto other floors of its tower, in the background",
+)
+async def start_points_copy(
+    payload: dict[str, Any], ctx: CallerContext, db: DB, _=Depends(require_permission("floorPlans", "edit")),
+):
+    """Same rules as ``/floor-pins/bulk-copy``. Progress is in ``GET /tower-imports``."""
+    source, target_ids, plan_id, replace = await _points_copy_request(db, ctx, payload)
+    tower_id = str(source.get("towerId") or "")
+    tower = await db["towers"].find_one({"_id": _id_filter(tower_id), "orgId": ctx.org_id})
+    if not tower:
+        raise NotFoundException("tower", tower_id)
+    source_id = str(source.get("id") or source["_id"])
+    floors = []
+    for floor_id in target_ids:
+        floor = await _floor_by_id(db, ctx.org_id, floor_id)
+        if not floor or str(floor.get("towerId") or "") != tower_id:
+            raise ValidationException("Points can only be copied to floors of the same tower")
+        if str(floor.get("id") or floor["_id"]) == source_id:
+            raise ValidationException("Choose other floors than the one you copy from")
+        floors.append(floor)
+    floors.sort(key=lambda f: (tower_import_service.floor_number(f) is None, tower_import_service.floor_number(f) or 0))
+    job = await tower_import_service.TowerImportService(db).start_points(
+        org_id=ctx.org_id, project_id=str(tower.get("projectId") or ""), tower=tower, source_floor=source, source_plan_id=plan_id,
+        floor_ids=[str(f.get("id") or f["_id"]) for f in floors], replace=replace, user_id=ctx.user_id,
+        user_name=await _resolve_user_display_name(db, ctx.user_id),
+    )
+    return success_response(data=tower_import_service.serialize_job(job), message="Copy started")
+
+
+@router.get("/floor-pins/copy-jobs/{job_id}/removed-points", summary="The old points a replacing copy took away")
+async def points_copy_removed(job_id: str, ctx: CallerContext, db: DB, _=Depends(require_permission("floorPlans", "edit"))):
+    job = await db[tower_import_service.COLLECTION].find_one({"_id": job_id, "orgId": ctx.org_id}, {"projectId": 1})
+    allowed = await _manager_project_ids(db, ctx)
+    if not job or (allowed is not None and job.get("projectId") not in allowed):
+        raise NotFoundException("copy", job_id)
+    return success_response(data=await tower_import_service.TowerImportService(db).removed_points(ctx.org_id, job_id))
 
 
 @router.post(
@@ -3363,96 +3348,68 @@ async def bulk_copy_pins_to_floors(
     db: DB,
     _=Depends(require_permission("floorPlans", "edit")),
 ):
-    """Copy one floor's labelled points onto other floors.
+    """Copy one floor's labelled points onto other floors, within this request. Kept for pages opened before
+    background copying existed; see ``/floor-pins/copy-jobs``.
 
     Default (import): a target floor that already has any capture point, or has no floor plan, is skipped and
     reported; nothing on it is changed or deleted.
 
     With ``replaceExisting``: a target floor that already has points gets the new layout instead. The old points
     are first saved whole to ``capture_pin_backups`` (so they can be restored), points that already hold photos
-    are never removed (the copy service keeps them), and only empty layout points are replaced. A floor with no
-    plan is still skipped."""
-    org_id = ctx.org_id
-    source_floor_id = str(payload.get("sourceFloorId") or "").strip()
-    source_plan_id = str(payload.get("sourceFloorPlanId") or "").strip() or None
-    target_ids = [str(t).strip() for t in (payload.get("targetFloorIds") or []) if str(t).strip()]
-    replace_existing = bool(payload.get("replaceExisting"))
-    if not source_floor_id:
-        raise ValidationException("sourceFloorId is required")
-    if not target_ids:
-        raise ValidationException("Choose at least one floor to copy the points to")
-    if len(target_ids) > 25:
-        raise ValidationException("Copy to at most 25 floors per request")
-    for _fid in [source_floor_id, *target_ids]:
-        await _assert_id_in_scope(db, ctx, "floors", _fid)
+    are never removed, and only empty layout points are replaced. A floor with no plan is still skipped."""
+    source, target_ids, plan_id, replace = await _points_copy_request(db, ctx, payload)
+    org_id, source_tower = ctx.org_id, str(source.get("towerId") or "")
 
-    pins_service = PredefinedPinsService(db)
-    created_by = getattr(ctx, "user_id", None) or getattr(ctx, "email", None)
+    async def project_of(tower_id: str) -> str:
+        tower = await db["towers"].find_one({"_id": _id_filter(tower_id), "orgId": org_id}, {"projectId": 1})
+        return str((tower or {}).get("projectId") or "")
+
+    layout, _without = await tower_import_service.floor_layout(db, org_id, source, plan_id)
+    copy_id = f"request-{ObjectId()}"
+    created_by = str(getattr(ctx, "user_id", None) or getattr(ctx, "email", None) or "")
     copied: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     all_pins: list[dict[str, Any]] = []
-
     for target_id in target_ids:
-        floor = await db["floors"].find_one({"orgId": org_id, "_id": _id_filter(target_id)}) \
-            or await db["floors"].find_one({"orgId": org_id, "id": target_id})
+        floor = await _floor_by_id(db, org_id, target_id)
         label = str((floor or {}).get("label") or target_id)
+
+        def skip(reason: str) -> None:
+            skipped.append({"floorId": target_id, "floor": label, "reason": reason})
+
         if not floor:
-            skipped.append({"floorId": target_id, "floor": label, "reason": "floor not found"})
+            skip("floor not found")
             continue
-        if target_id == source_floor_id:
-            skipped.append({"floorId": target_id, "floor": label, "reason": "it is the source floor"})
+        if floor["_id"] == source["_id"]:
+            skip("it is the source floor")
+            continue
+        if not layout:
+            skip("source floor has no labeled predefined pins")
+            continue
+        tower_id = str(floor.get("towerId") or "")
+        if tower_id != source_tower and await project_of(tower_id) != await project_of(source_tower):
+            skip("the floors belong to different projects")
+            continue
+        if await tower_import_service.active_job_touching(db, org_id, tower_id):
+            skip("a copy is running in this tower; try again when it has finished")
             continue
         try:
-            plan = await db["floor_plans"].find_one({"orgId": org_id, "floorId": target_id}, sort=[("createdAt", -1)])
-            if not plan:
-                skipped.append({"floorId": target_id, "floor": label, "reason": "no floor plan uploaded"})
-                continue
-            existing_pins = await db["capture_pins"].find({"orgId": org_id, "floorId": target_id}).to_list(length=5000)
-            if existing_pins and not replace_existing:
-                skipped.append({"floorId": target_id, "floor": label, "reason": "already has capture points"})
-                continue
-            plan_id = str(plan.get("id") or plan.get("_id") or "")
-            replaced = 0
-            kept_with_photos = 0
-            if existing_pins:
-                # Work on the plan that actually owns the floor's points, so none are left behind on an older record.
-                owners: dict[str, int] = {}
-                for pin in existing_pins:
-                    owner = str(pin.get("floorPlanId") or "")
-                    if owner:
-                        owners[owner] = owners.get(owner, 0) + 1
-                if owners:
-                    top = max(owners, key=lambda k: owners[k])
-                    owned = await db["floor_plans"].find_one(
-                        {"orgId": org_id, "floorId": target_id, "$or": [{"id": top}, {"_id": _id_filter(top)}]}
-                    )
-                    if owned:
-                        plan_id = str(owned.get("id") or owned.get("_id") or plan_id)
-                kept_with_photos = sum(1 for pin in existing_pins if (pin.get("captureIds") or pin.get("capture_ids")))
-                replaced = len(existing_pins) - kept_with_photos
-                await db["capture_pin_backups"].insert_one({
-                    "orgId": org_id, "floorId": target_id, "floorPlanId": plan_id, "reason": "bulk replace",
-                    "pins": existing_pins, "createdBy": created_by, "createdAt": _now(),
-                })
-            res = await pins_service.copy_pins_from_floor(
-                org_id=org_id,
-                target_floor_id=target_id,
-                source_floor_id=source_floor_id,
-                created_by=created_by,
-                target_floor_plan_id=plan_id,
-                source_floor_plan_id=source_plan_id,
-            )
-            pins = res.get("pins") or []
-            all_pins.extend(pins)
-            copied.append({
-                "floorId": target_id, "floor": label, "floorPlanId": plan_id, "pins": len(pins),
-                "replaced": replaced, "keptWithPhotos": kept_with_photos,
-            })
-        except ValueError as exc:
-            skipped.append({"floorId": target_id, "floor": label, "reason": str(exc)})
+            done = await tower_import_service.fill_floor(
+                db, org_id=org_id, target_floor=floor, source=layout, replace=replace, created_by=created_by, job_id=copy_id)
         except Exception as exc:  # one floor failing must not stop the rest
             logger.exception("bulk pin copy failed for floor {}", label)
-            skipped.append({"floorId": target_id, "floor": label, "reason": f"failed: {exc}"})
+            skip(f"failed: {exc}")
+            continue
+        if done["status"] == "skipped":
+            skip(done["reason"])
+            continue
+        floor_plan_id = str(done["plan"].get("id") or done["plan"]["_id"])
+        pins = await db["capture_pins"].find({"orgId": org_id, "floorPlanId": floor_plan_id}).sort("sequenceNumber", 1).to_list(length=None)
+        all_pins.extend(_serialise(p) for p in pins)
+        copied.append({
+            "floorId": target_id, "floor": label, "floorPlanId": floor_plan_id, "pins": done["pins"],
+            "replaced": done["replaced"], "keptWithPhotos": done["kept"],
+        })
 
     return success_response(
         data={"pins": all_pins, "copied": copied, "skipped": skipped},

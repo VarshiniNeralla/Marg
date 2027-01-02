@@ -1,3 +1,4 @@
+import { useStickyPage, useStickyState } from '@/hooks/useStickyPage';
 import React, { useState, useEffect } from 'react';
 import { Box, Typography, InputBase, Menu, MenuItem, Dialog, DialogTitle, DialogContent, DialogActions, Divider, Button as MuiButton, Pagination } from '@mui/material';
 import {
@@ -48,13 +49,13 @@ export default function ReviewsPage() {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const [tab, setTab]               = useState<ReviewTab>(() => {
-    const requested = (location.state as ReviewsLocationState | null)?.tab;
-    return isReviewTab(requested) ? requested : 'pending';
-  });
+  const [tab, setTab]               = useStickyState<ReviewTab>('reviews-tab', 'pending');
+  // A link that asks for a tab counts once. The browser repeats that request on every refresh, which must not
+  // move someone away from the tab and page they chose since.
+  const [openedBy, setOpenedBy]     = useStickyState('reviews-link', '');
   const [tabAnchor, setTabAnchor]   = useState<null | HTMLElement>(null);
-  const [query, setQuery]           = useState('');
-  const [page, setPage]             = useState(1);
+  const [query, setQuery]           = useStickyState('reviews-search', '');
+  const [wantedPage, setPage]       = useStickyPage('reviews', [tab, query]);
   const [selectedTour, setSelectedTour] = useState<typeof tours[0] | null>(null);
 
   // Use global state instead of local underReviewIds so it persists across navigation
@@ -64,12 +65,12 @@ export default function ReviewsPage() {
 
   useEffect(() => {
     const requested = (location.state as ReviewsLocationState | null)?.tab;
-    if (isReviewTab(requested)) {
+    if (isReviewTab(requested) && openedBy !== location.key) {
+      setOpenedBy(location.key);
       setTab(requested);
-      setPage(1);
       setQuery('');
     }
-  }, [location.key]);
+  }, [location.key]); // eslint-disable-line react-hooks/exhaustive-deps -- once per visit
 
   const base = tab === 'pending' ? pendingTours : tab === 'reviewing' ? reviewingTours : reviewedTours;
   const displayed = base.filter(t => {
@@ -78,18 +79,11 @@ export default function ReviewsPage() {
   });
 
   const totalPages = Math.max(1, Math.ceil(displayed.length / REVIEWS_PAGE_SIZE));
+  const page = Math.min(wantedPage, totalPages);
   const paginatedDisplayed = displayed.slice(
     (page - 1) * REVIEWS_PAGE_SIZE,
     page * REVIEWS_PAGE_SIZE,
   );
-
-  useEffect(() => {
-    setPage(1);
-  }, [tab, query]);
-
-  useEffect(() => {
-    if (page > totalPages) setPage(totalPages);
-  }, [page, totalPages]);
 
   function startReview(tour: typeof tours[0]) {
     setSelectedTour(tour);
@@ -232,7 +226,7 @@ export default function ReviewsPage() {
           const count    = opt.value === 'pending' ? pendingTours.length : opt.value === 'reviewing' ? reviewingTours.length : reviewedTours.length;
           const dot      = opt.value === 'pending' ? '#d97706' : opt.value === 'reviewing' ? '#7c3aed' : '#16a34a';
           return (
-            <MenuItem key={opt.value} onClick={() => { setTab(opt.value); setTabAnchor(null); setPage(1); }}
+            <MenuItem key={opt.value} onClick={() => { setTab(opt.value); setTabAnchor(null); }}
               sx={{ borderRadius: '10px', py: 0.875, px: 1, gap: 1.25, '&:hover': { backgroundColor: colors.bg }, backgroundColor: isActive ? colors.primarySoft : 'transparent' }}
             >
               <Box sx={{ width: 8, height: 8, borderRadius: '50%', backgroundColor: dot, flexShrink: 0 }} />

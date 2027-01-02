@@ -219,6 +219,15 @@ export default function FloorPlanViewerPage() {
     [floors, towerId],
   );
   const floor       = towerFloors.find(f => f.id === floorId);
+  // The Floors list scrolls by itself: after a refresh it must show the open floor, not the top of the tower.
+  const showOpenFloor = useCallback((item: HTMLElement | null) => {
+    const list = item?.parentElement;
+    if (!item || !list || !list.clientHeight) return;
+    const top = item.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    if (top < 0 || top + item.offsetHeight > list.clientHeight) {
+      list.scrollTop += top - (list.clientHeight - item.offsetHeight) / 2;
+    }
+  }, []);
 
   // A floor can have more than one floor-plan record: re-uploading a plan creates a
   // new record (the old one is only dropped from local state, not the backend), so the
@@ -2033,6 +2042,7 @@ export default function FloorPlanViewerPage() {
                     return (
                       <Box
                         key={f.id}
+                        ref={active ? showOpenFloor : undefined}
                         component={Link}
                         to={`/floor-plans/${projectId}/${towerId}/${f.id}`}
                         onClick={() => setFloorSheetOpen(false)}
@@ -2078,7 +2088,7 @@ export default function FloorPlanViewerPage() {
                   const active = f.id === floorId;
                   const hasPlan = !!getFloorPlanByFloor(floorPlans, towerId ?? '', f.id);
                   return (
-                    <Box key={f.id} component={Link} to={`/floor-plans/${projectId}/${towerId}/${f.id}`}
+                    <Box key={f.id} ref={active ? showOpenFloor : undefined} component={Link} to={`/floor-plans/${projectId}/${towerId}/${f.id}`}
                       sx={{
                         display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
                         gap: 0.25, py: 1.25, px: 0.5, borderRadius: '9px',

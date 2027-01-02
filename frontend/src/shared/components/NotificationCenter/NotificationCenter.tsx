@@ -27,6 +27,8 @@ const notifIcon: Record<NotifType, React.ReactNode> = {
   review_rejected:     <CloseRounded sx={{ fontSize: 15 }} />,
   progress_analysis_complete: <AutoAwesomeRounded sx={{ fontSize: 15 }} />,
   progress_analysis_failed:   <ErrorOutlineRounded sx={{ fontSize: 15 }} />,
+  tower_import_complete:      <CheckCircleRounded sx={{ fontSize: 15 }} />,
+  tower_import_failed:        <ErrorOutlineRounded sx={{ fontSize: 15 }} />,
 };
 const notifColor: Record<NotifType, string> = {
   capture_uploaded:    '#2563eb',
@@ -39,6 +41,8 @@ const notifColor: Record<NotifType, string> = {
   review_rejected:     '#dc2626',
   progress_analysis_complete: '#7c3aed',
   progress_analysis_failed:   '#dc2626',
+  tower_import_complete:      '#16a34a',
+  tower_import_failed:        '#dc2626',
 };
 
 function NotificationPanel({

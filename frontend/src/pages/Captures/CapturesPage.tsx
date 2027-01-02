@@ -1,3 +1,4 @@
+import { useStickyPage, useStickyState } from '@/hooks/useStickyPage';
 import React, { useState, useMemo, useRef } from 'react';
 import ProjectLoading from '@shared/components/ProjectLoading/ProjectLoading';
 import { useProjectData } from '@shared/components/ProjectLoading/useProjectData';
@@ -186,7 +187,7 @@ export default function CapturesPage() {
   const [projectId, setProjectId] = useState<string>(() => sessionStorage.getItem(`captures_projectId_${sessionUserKey}`) || '');
   const [towerId, setTowerId] = useState<string>(() => sessionStorage.getItem(`captures_towerId_${sessionUserKey}`) || '');
   const [floorId, setFloorId] = useState<string>(() => sessionStorage.getItem(`captures_floorId_${sessionUserKey}`) || '');
-  const [sortOrder, setSortOrder] = useState<'latest' | 'oldest'>('latest');
+  const [sortOrder, setSortOrder] = useStickyState<'latest' | 'oldest'>('captures-sort', 'latest');
   const [sortAnchor, setSortAnchor] = useState<null | HTMLElement>(null);
 
   // Reactive: read live data from the workflow store.
@@ -282,7 +283,7 @@ export default function CapturesPage() {
     return [...list].sort((a, b) => dir * sortKey(a).localeCompare(sortKey(b)));
   }, [galleryCaptures, projectId, towerId, floorId, availableFloors, sortOrder]);
 
-  const [page, setPage] = useState(1);
+  const [wantedPage, setPage] = useStickyPage('captures', [projectId, towerId, floorId, sortOrder]);
   const itemsPerPage = isMobile ? CAPTURES_PAGE_SIZE_MOBILE : isMdUp ? CAPTURES_PAGE_SIZE_DESKTOP : CAPTURES_PAGE_SIZE_TABLET;
 
   // Group captures by Tower → Floor so the history reads structurally:
@@ -327,15 +328,8 @@ export default function CapturesPage() {
   );
 
   const totalPages = Math.max(1, floorGroupPages.length);
-  const paginatedGroupedByFloor = floorGroupPages[Math.min(page, floorGroupPages.length) - 1] ?? [];
-
-  React.useEffect(() => {
-    setPage(1);
-  }, [projectId, towerId, floorId, sortOrder]);
-
-  React.useEffect(() => {
-    if (page > totalPages) setPage(totalPages);
-  }, [page, totalPages]);
+  const page = Math.min(wantedPage, totalPages);
+  const paginatedGroupedByFloor = floorGroupPages[page - 1] ?? [];
 
   const floorTotalCounts = useMemo(() => {
     const map = new Map<string, number>();

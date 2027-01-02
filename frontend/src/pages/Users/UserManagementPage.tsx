@@ -1,3 +1,4 @@
+import { useStickyPage, useStickyState } from '@/hooks/useStickyPage';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   Box, Typography, Chip, Dialog, DialogTitle, DialogContent, DialogActions,
@@ -259,9 +260,9 @@ export default function UserManagementPage() {
   const [users, setUsers] = useState<ApiUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [search, setSearch] = useState('');
-  const [roleFilter, setRoleFilter] = useState('all');
-  const [page, setPage] = useState(1);
+  const [search, setSearch] = useStickyState('users-search', '');
+  const [roleFilter, setRoleFilter] = useStickyState('users-role', 'all');
+  const [wantedPage, setPage] = useStickyPage('users', [search, roleFilter]);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createForm, setCreateForm] = useState<CreateForm>(() => EMPTY_CREATE());
@@ -321,12 +322,8 @@ export default function UserManagementPage() {
   });
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / USERS_PAGE_SIZE));
+  const page = Math.min(wantedPage, totalPages);
   const paginatedUsers = filtered.slice((page - 1) * USERS_PAGE_SIZE, page * USERS_PAGE_SIZE);
-
-  useEffect(() => { setPage(1); }, [search, roleFilter]);
-  useEffect(() => {
-    if (page > totalPages) setPage(totalPages);
-  }, [page, totalPages]);
 
   // ── Create ────────────────────────────────────────────────────────────────────
   async function handleCreate() {

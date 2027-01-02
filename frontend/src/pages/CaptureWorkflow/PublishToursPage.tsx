@@ -1,3 +1,4 @@
+import { useStickyPage, useStickyState } from '@/hooks/useStickyPage';
 import React, { useState, useMemo, useEffect } from 'react';
 import { Box, Typography, Snackbar, Alert, useMediaQuery, useTheme } from '@mui/material';
 import {
@@ -58,12 +59,13 @@ export default function PublishToursPage() {
   const publishFloorPlanTour = useWorkflowStore(s => s.publishFloorPlanTour);
   const navigate = useNavigate();
 
-  const [projectId, setProjectId] = useState('');
-  const [towerId, setTowerId]     = useState('');
-  const [floorId, setFloorId]     = useState('');
+  const [projectId, setProjectId] = useStickyState('publish-project', '');
+  const [towerId, setTowerId]     = useStickyState('publish-tower', '');
+  const [floorId, setFloorId]     = useStickyState('publish-floor', '');
+  const dataReady = useWorkflowStore(s => s.apiSnapshotStatus === 'ready');
   const [toast, setToast]         = useState('');
   const [publishing, setPublishing] = useState(false);
-  const [pinPage, setPinPage]       = useState(0);
+  const [wantedPinPage, setPinPage] = useStickyPage('publish-pins', floorId);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   const PAGE_SIZE = 5;
@@ -124,16 +126,18 @@ export default function PublishToursPage() {
 
   // Drop stale selections when the filtered lists shrink (e.g. after deletes).
   useEffect(() => {
+    if (!dataReady) return;   // after a refresh the lists are empty for a moment
     if (towerId && !myTowers.some(t => t.id === towerId)) {
       setTowerId('');
       setFloorId('');
     }
-  }, [towerId, myTowers]);
+  }, [dataReady, towerId, myTowers, setTowerId, setFloorId]);
   useEffect(() => {
+    if (!dataReady) return;
     if (floorId && !myFloors.some(f => f.id === floorId)) {
       setFloorId('');
     }
-  }, [floorId, myFloors]);
+  }, [dataReady, floorId, myFloors, setFloorId]);
 
   const floorPlan = resolveFloorPlanForFloor(floorPlans, allPins, towerId, floorId);
   const pins = floorId ? getCapturePinsForFloor(allPins, floorId, floorPlan?.id) : [];
@@ -168,7 +172,6 @@ export default function PublishToursPage() {
   // Default-select every ready pin whenever the floor's ready set changes.
   useEffect(() => {
     setSelectedIds(new Set(readyIds));
-    setPinPage(0);
   }, [floorPlanId, readyKey]); // eslint-disable-line react-hooks/exhaustive-deps -- readyIds derived from readyKey
 
   const selectedReady = useMemo(
@@ -181,6 +184,7 @@ export default function PublishToursPage() {
   const canPublish = selectedCount > 0 && !publishing;
 
   const totalPinPages = Math.ceil(pinsWithCapture.length / PAGE_SIZE);
+  const pinPage = Math.max(0, Math.min(wantedPinPage, totalPinPages) - 1);   // counted from 0 below
   const visiblePins = useMemo(
     () => pinsWithCapture.slice(pinPage * PAGE_SIZE, (pinPage + 1) * PAGE_SIZE),
     [pinsWithCapture, pinPage],
@@ -286,7 +290,7 @@ export default function PublishToursPage() {
         <Box sx={{ gridColumn: { xs: '1 / -1', sm: 'auto' } }}>
           <Field label="Project">
             <Box component="select" value={projectId}
-              onChange={(e: React.ChangeEvent<HTMLSelectElement>) => { setProjectId(e.target.value); setTowerId(''); setFloorId(''); setPinPage(0); }}
+              onChange={(e: React.ChangeEvent<HTMLSelectElement>) => { setProjectId(e.target.value); setTowerId(''); setFloorId(''); }}
               sx={isMobile ? fieldSxCompact : fieldSx}>
               <option value="">Select project</option>
               {myProjects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -295,7 +299,7 @@ export default function PublishToursPage() {
         </Box>
         <Field label="Tower">
           <Box component="select" value={towerId} disabled={!projectId}
-            onChange={(e: React.ChangeEvent<HTMLSelectElement>) => { setTowerId(e.target.value); setFloorId(''); setPinPage(0); }}
+            onChange={(e: React.ChangeEvent<HTMLSelectElement>) => { setTowerId(e.target.value); setFloorId(''); }}
             sx={isMobile ? { ...fieldSxCompact, opacity: projectId ? 1 : 0.5 } : { ...fieldSx, opacity: projectId ? 1 : 0.5 }}>
             <option value="">
               {!projectId ? 'Select tower' : myTowers.length ? 'Select tower' : 'No towers with uploads'}
@@ -305,7 +309,7 @@ export default function PublishToursPage() {
         </Field>
         <Field label="Floor">
           <Box component="select" value={floorId} disabled={!towerId}
-            onChange={(e: React.ChangeEvent<HTMLSelectElement>) => { setFloorId(e.target.value); setPinPage(0); }}
+            onChange={(e: React.ChangeEvent<HTMLSelectElement>) => { setFloorId(e.target.value); }}
             sx={isMobile ? { ...fieldSxCompact, opacity: towerId ? 1 : 0.5 } : { ...fieldSx, opacity: towerId ? 1 : 0.5 }}>
             <option value="">
               {!towerId ? 'Select floor' : myFloors.length ? 'Select floor' : 'No floors with uploads'}
@@ -553,7 +557,7 @@ export default function PublishToursPage() {
                 borderTop: `1px solid ${P.border}`,
               }}>
                 <Box
-                  onClick={() => setPinPage(p => Math.max(0, p - 1))}
+                  onClick={() => setPinPage(Math.max(1, pinPage))}
                   sx={{
                     display: 'flex', alignItems: 'center', gap: 0.5,
                     px: 1, py: 0.5, borderRadius: '8px', cursor: pinPage === 0 ? 'default' : 'pointer',
@@ -573,7 +577,7 @@ export default function PublishToursPage() {
                 </Typography>
 
                 <Box
-                  onClick={() => setPinPage(p => Math.min(totalPinPages - 1, p + 1))}
+                  onClick={() => setPinPage(Math.min(totalPinPages, pinPage + 2))}
                   sx={{
                     display: 'flex', alignItems: 'center', gap: 0.5,
                     px: 1, py: 0.5, borderRadius: '8px',

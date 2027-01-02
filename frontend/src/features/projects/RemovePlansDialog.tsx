@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, LinearProgress, Typography } from '@mui/material';
 import { DeleteSweepRounded } from '@mui/icons-material';
 import { colors } from '@theme/tokens';
@@ -6,6 +6,9 @@ import { useWorkflowStore } from '@store/workflowStore';
 import { DialogHeader } from './bulkToolsUi';
 
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+/** How long "Removed 50 floor plans" stays before the window closes by itself. */
+export const REMOVED_CLOSES_AFTER_MS = 2_000;
 
 /** "Remove All Plans": clears every floor plan of one tower, with its points, after a confirmation. Floors stay. */
 export default function RemovePlansDialog({ open, onClose, towerId }: { open: boolean; onClose: () => void; towerId: string }) {
@@ -22,8 +25,8 @@ export default function RemovePlansDialog({ open, onClose, towerId }: { open: bo
   const [result, setResult] = useState<{ removed: number; kept: string[] } | null>(null);
   const busy = progress !== null;
 
-  const plans = useMemo(() => {
-    if (!open) return [];
+  const counted = useMemo(() => {
+    if (!open) return null;
     const mine = new Set(floors.filter(f => f.towerId === towerId).map(f => f.id));
     const photosInRoom = new Map<string, number>();
     for (const c of captures) if (c.roomId) photosInRoom.set(c.roomId, (photosInRoom.get(c.roomId) ?? 0) + 1);
@@ -37,6 +40,11 @@ export default function RemovePlansDialog({ open, onClose, towerId }: { open: bo
     return floorPlans.filter(fp => mine.has(fp.floorId)).map(fp => ({ id: fp.id, ...(byPlan.get(fp.id) ?? { points: 0, photos: 0 }) }));
   }, [open, floors, floorPlans, capturePins, captures, towerId]);
 
+  // While the window fades out it keeps showing what it showed; counting again would flash "no floor plans".
+  const last = useRef<NonNullable<typeof counted>>([]);
+  if (counted) last.current = counted;
+  const plans = last.current;
+
   const photoPlans = plans.filter(p => p.photos > 0);
   const going = withPhotos ? plans : plans.filter(p => p.photos === 0);
   const points = going.reduce((n, p) => n + p.points, 0);
@@ -44,10 +52,21 @@ export default function RemovePlansDialog({ open, onClose, towerId }: { open: bo
   const name = tower?.name ?? 'this tower';
 
   function close() {
-    if (busy) return;
-    setWithPhotos(false); setError(''); setResult(null);
-    onClose();
+    if (!busy) onClose();
   }
+
+  function reset() {
+    setWithPhotos(false); setError(''); setResult(null);
+  }
+
+  // Done: say so, then close without a click. An error stays until it is read.
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  useEffect(() => {
+    if (!result || !open) return undefined;
+    const timer = window.setTimeout(() => closeRef.current(), REMOVED_CLOSES_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, [result, open]);
 
   async function run() {
     setError(''); setProgress({ done: 0, total: going.length });
@@ -64,7 +83,7 @@ export default function RemovePlansDialog({ open, onClose, towerId }: { open: bo
   }
 
   return (
-    <Dialog open={open} onClose={close} fullWidth maxWidth="xs" slotProps={{ paper: { sx: { borderRadius: '18px', m: { xs: 2, sm: 4 } } } }}>
+    <Dialog open={open} onClose={close} fullWidth maxWidth="xs" slotProps={{ transition: { onExited: reset }, paper: { sx: { borderRadius: '18px', m: { xs: 2, sm: 4 } } } }}>
       <DialogHeader icon={<DeleteSweepRounded />} title={`Remove all floor plans of ${name}?`} subtitle="The floors themselves stay." />
       <DialogContent sx={{ pt: '8px !important' }}>
         {result ? (
@@ -72,19 +91,19 @@ export default function RemovePlansDialog({ open, onClose, towerId }: { open: bo
             Removed {count(result.removed, 'floor plan')} from {name}.
             {result.kept.length > 0 && ` Kept because they have photos: ${result.kept.join(', ')}.`}
           </Alert>
-        ) : plans.length === 0 ? (
+        ) : plans.length === 0 && !busy ? (
           <Typography sx={{ fontSize: '0.875rem', color: colors.textMuted }}>{name} has no floor plans to remove.</Typography>
         ) : (
           <>
-            <Typography data-testid="remove-plans-summary" sx={{ fontSize: '0.875rem', color: colors.textStrong, lineHeight: 1.6 }}>
+            {!busy && <Typography data-testid="remove-plans-summary" sx={{ fontSize: '0.875rem', color: colors.textStrong, lineHeight: 1.6 }}>
               {going.length > 0
                 ? `${count(going.length, 'floor plan')} and ${count(points, 'capture point')} will be removed from ${name}. You can restore a removed plan from the Recycle Bin for 30 days.`
                 : 'Every floor plan here has photos, so nothing is removed unless you tick the box below.'}
               {going.length > 0 && photoPlans.length > 0 && !withPhotos && ` ${count(photoPlans.length, 'plan')} with photos will be kept.`}
-            </Typography>
-            {photoPlans.length > 0 && (
+            </Typography>}
+            {!busy && photoPlans.length > 0 && (
               <Box component="label" sx={{ display: 'flex', alignItems: 'flex-start', gap: 1, mt: 1.5, cursor: 'pointer' }}>
-                <input type="checkbox" checked={withPhotos} disabled={busy} onChange={e => setWithPhotos(e.target.checked)} style={{ marginTop: 4 }} />
+                <input type="checkbox" checked={withPhotos} onChange={e => setWithPhotos(e.target.checked)} style={{ marginTop: 4 }} />
                 <Typography sx={{ fontSize: '0.875rem', color: colors.textStrong, lineHeight: 1.5 }}>
                   Also remove the {count(photoPlans.length, 'plan')} with photos, and {count(photos, 'photo')}.
                 </Typography>
@@ -104,9 +123,9 @@ export default function RemovePlansDialog({ open, onClose, towerId }: { open: bo
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 3, gap: 1 }}>
         <Button onClick={close} disabled={busy} sx={{ borderRadius: '8px', textTransform: 'none', color: colors.textMuted }}>
-          {result || plans.length === 0 ? 'Close' : 'Cancel'}
+          {!busy && (result || plans.length === 0) ? 'Close' : 'Cancel'}
         </Button>
-        {!result && plans.length > 0 && (
+        {!result && (busy || plans.length > 0) && (
           <Button
             onClick={run} variant="contained" disabled={busy || going.length === 0} data-testid="remove-plans-run"
             startIcon={busy ? <CircularProgress size={14} color="inherit" /> : undefined}

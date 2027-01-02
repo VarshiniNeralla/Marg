@@ -616,6 +616,28 @@ export function isPinWritePending(pinId: string): boolean {
     || (e.op === 'updateCapturePin' && e.args[0] === pinId));
 }
 
+/**
+ * Whether a new, changed or deleted plan or point of these towers has not reached the server yet: 'waiting' (it is being
+ * sent), 'failed' (the server refused it or it ran out of attempts) or null. `towerOf` finds the tower of a record.
+ */
+export function unsentWritesForTowers(towerIds: string[], towerOf: (id: string) => string | undefined): 'waiting' | 'failed' | null {
+  const relevant = new Set<string>([
+    'createFloorPlan', 'deleteFloorPlan', 'createFloor', 'createCapturePin', 'updateCapturePin', 'deleteCapturePin', 'deleteCapturePins',
+  ]);
+  const waiting = queue.filter(e => relevant.has(e.op));
+  const towers = new Set(towerIds);
+  const ours = waiting.filter(e => {
+    const first = e.args[0] as string | { id?: string; towerId?: string } | undefined;
+    if (typeof first === 'object' && first?.towerId) return towers.has(first.towerId);
+    const id = typeof first === 'string' ? first : first?.id;
+    const tower = id ? towerOf(id) : undefined;
+    // Something already deleted here can no longer be traced to its tower: wait until it has been sent, to be safe.
+    return tower ? towers.has(tower) : e.status !== 'failed';
+  });
+  if (ours.some(e => e.status !== 'failed')) return 'waiting';
+  return ours.length ? 'failed' : null;
+}
+
 /** The saved queue exactly as stored, for parking a previous person's unsent changes. */
 export function exportWriteQueueRaw(): string | null {
   try {

@@ -1,3 +1,4 @@
+import { useStickyPage } from '@/hooks/useStickyPage';
 import React, { useState, useMemo } from 'react';
 import { sumTotals, useWorkspaceTotals } from '@shared/components/ProjectLoading/useWorkspaceTotals';
 import { Box, Typography, Grid, Pagination, Alert, Button } from '@mui/material';
@@ -29,7 +30,7 @@ export default function ManagerDashboard() {
   const apiSnapshotError = useWorkflowStore(s => s.apiSnapshotError);
   const apiSnapshotStatus = useWorkflowStore(s => s.apiSnapshotStatus);
   const retryApiSnapshot = useWorkflowStore(s => s.retryApiSnapshot);
-  const [toursPage, setToursPage] = useState(1);
+  const [wantedToursPage, setToursPage] = useStickyPage('manager-tours');
   const snapshotLoading = apiSnapshotStatus === 'loading' || apiSnapshotStatus === 'idle';
 
   // Same shared aggregation Admin's dashboard uses, so "Total Captures" /
@@ -46,6 +47,7 @@ export default function ManagerDashboard() {
   const pendingReviews = publishedTours.filter(t => !t.managerReviewed).length;
   const reviewedCount  = publishedTours.filter(t => t.managerReviewed).length;
   const toursTotalPages = Math.max(1, Math.ceil(publishedTours.length / TOURS_PAGE_SIZE));
+  const toursPage = Math.min(wantedToursPage, toursTotalPages);
   const paginatedTours = publishedTours.slice(
     (toursPage - 1) * TOURS_PAGE_SIZE,
     toursPage * TOURS_PAGE_SIZE,

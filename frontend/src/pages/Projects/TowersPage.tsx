@@ -1,3 +1,4 @@
+import { useStickyPage } from '@/hooks/useStickyPage';
 import React, { useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { Box, Typography, Dialog, DialogTitle, DialogContent, DialogActions, TextField, Button, Tooltip, IconButton, Pagination, FormControlLabel, Switch } from '@mui/material';
@@ -48,7 +49,7 @@ export default function TowersPage() {
   const towerToDelete = projectTowers.find(t => t.id === deleteTarget);
 
   // ── Pagination ────────────────────────────────────────────────────────────
-  const [towerPage, setTowerPage] = useState(1);
+  const [towerPage, setTowerPage] = useStickyPage(`towers:${projectId}`);
   const TOWERS_PER_PAGE = 9; // 3 columns × 3 rows
   const towerTotalPages = Math.max(1, Math.ceil(projectTowers.length / TOWERS_PER_PAGE));
   const safeTowerPage = Math.min(towerPage, towerTotalPages);

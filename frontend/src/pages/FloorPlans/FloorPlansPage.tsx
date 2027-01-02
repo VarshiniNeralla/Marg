@@ -1,3 +1,4 @@
+import { useStickyPage } from '@/hooks/useStickyPage';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import ProjectLoading from '@shared/components/ProjectLoading/ProjectLoading';
 import { useProjectData } from '@shared/components/ProjectLoading/useProjectData';
@@ -59,7 +60,6 @@ export default function FloorPlansPage() {
   const canManagePlans = isManagerOrAdmin(user);
   const sessionUserKey = user?.id || user?.role || 'default';
 
-  const [page, setPage] = useState(1);
   const [deleteTarget, setDeleteTarget] = useState<{ planId: string; floorLabel: string } | null>(null);
 
   const projects   = useWorkflowStore(s => s.projects);
@@ -106,6 +106,8 @@ export default function FloorPlansPage() {
     if (fromUrl) return fromUrl;
     try { return sessionStorage.getItem(storageKey('tower')) || ''; } catch { return ''; }
   });
+
+  const [wantedPage, setPage] = useStickyPage('floor-plans', [projectId, towerId]);
 
   const project = activeProjects.find(p => p.id === projectId) ?? null;
   const data = useProjectData(project?.id);
@@ -169,30 +171,21 @@ export default function FloorPlansPage() {
     setProjectId(id);
     const sorted = [...getTowersByProject(towers, id)].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
     setTowerId(sorted[0]?.id ?? '');
-    setPage(1);
   }
 
   function selectTower(id: string) {
     setTowerId(id);
-    setPage(1);
   }
 
   const dataSlice = { flats, rooms, captures, tours, floorPlans, capturePins };
   const mappedCount = towerFloors.filter(f => getFloorPlanByFloor(floorPlans, tower?.id ?? '', f.id)).length;
   const plansPerPage = isMobile ? PLANS_PAGE_SIZE_MOBILE : PLANS_PAGE_SIZE_DESKTOP;
   const totalPages = Math.max(1, Math.ceil(visibleFloors.length / plansPerPage));
+  const page = Math.min(wantedPage, totalPages);
   const paginatedFloors = useMemo(
     () => visibleFloors.slice((page - 1) * plansPerPage, page * plansPerPage),
     [visibleFloors, page, plansPerPage],
   );
-
-  useEffect(() => {
-    setPage(1);
-  }, [towerId]);
-
-  useEffect(() => {
-    if (page > totalPages) setPage(totalPages);
-  }, [page, totalPages]);
 
   const filterCount = project ? 2 : 1;
   const toolbarLayout = locationFilterToolbarSx(filterCount);

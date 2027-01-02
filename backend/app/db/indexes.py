@@ -344,6 +344,11 @@ async def create_indexes(db: AsyncIOMotorDatabase) -> None:
         name="cp_project_job_heartbeat",
     )
 
+    # ── tower_import_jobs (copying a tower in the background) ────────────────
+    await db.tower_import_jobs.create_index(
+        [("orgId", ASCENDING), ("state", ASCENDING), ("finishedAt", DESCENDING)], name="tower_import_org_state",
+    )
+
     # ── capture_derived_views (equirect→perspective cache — T4) ─────────────
     await db.capture_derived_views.create_index(
         [("orgId", ASCENDING), ("captureId", ASCENDING), ("rigVersion", ASCENDING)],
