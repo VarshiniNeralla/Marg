@@ -300,6 +300,12 @@ export const workflowApiService = {
   },
 
   /** Copy every floor plan and labelled capture point of one tower into another tower of the same project. */
+  async removeTowerFloorPlans(towerId: string, floorPlanIds: string[], includeCaptured: boolean): Promise<{
+    removedPlanIds: string[]; keptPlanIds: string[]; removedPinIds: string[];
+  }> {
+    return getData(apiClient.post(`/towers/${towerId}/remove-floor-plans`, { floorPlanIds, includeCaptured }, { timeout: 180_000 }));
+  },
+
   async importTowerLayout(targetTowerId: string, sourceTowerId: string, floorNumbers?: number[]): Promise<{
     floors: WfFloor[];
     floorPlans: MockFloorPlan[];

@@ -449,6 +449,10 @@ interface WorkflowState {
     floorsCreated: number;
     pinsCopied: number;
   }>;
+  /** Remove these floor plans of one tower, with their points. Waits for the server, so an import can follow at once. */
+  removeTowerFloorPlans: (args: {
+    towerId: string; floorPlanIds: string[]; includeCaptured: boolean; onProgress?: (done: number, total: number) => void;
+  }) => Promise<{ removed: number; kept: string[] }>;
   /** Copy one floor's labelled points onto several floors that have a plan but no points; additive only. */
   bulkCopyPinsToFloors: (args: {
     sourceFloorId: string; sourceFloorPlanId?: string; targetFloorIds: string[]; replaceExisting?: boolean;
@@ -522,6 +526,44 @@ const GRADIENTS = [
   'linear-gradient(135deg, #2d1b4e 0%, #1a0f2e 100%)',
   'linear-gradient(135deg, #3a1f1a 0%, #221008 100%)',
 ];
+
+/** Take these points, with their rooms and photos, out of this browser and drop their unsent changes. */
+function dropPinsLocally(pins: WfCapturePin[]): { pinIds: string[]; captureIds: string[] } {
+  const wanted = new Set(pins.map(p => p.id));
+  const pinIds = pins.map(p => p.id);
+  const captureIds = pins.flatMap(p => p.captureIds ?? []);
+  // Same order as deleteCapturePin: tombstones first, then drop unsent changes for these points.
+  addTombstones(...pinIds, ...captureIds);
+  cancelWritesForEntityIds(...pinIds, ...pins.map(p => p.roomId));
+  cancelPendingDeletesForEntityIds(...pinIds);
+  for (const id of pinIds) {
+    removePendingUploadPin(id);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('workflow:capture-pin-deleted', { detail: { pinId: id } }));
+    }
+  }
+  useWorkflowStore.setState(s => {
+    const left = s.capturePins.filter(p => !wanted.has(p.id));
+    const stillUsed = new Set(left.map(p => p.roomId));
+    const rooms = new Set(pins.map(p => p.roomId).filter(r => r && !stillUsed.has(r)));
+    const ownCaptures = new Set(captureIds);
+    const gone = new Set(s.captures.filter(c => ownCaptures.has(c.id) || rooms.has(c.roomId)).map(c => c.id));
+    const plans = new Set(pins.map(p => p.floorPlanId));
+    const next = new Map<string, number>();
+    return {
+      capturePins: [...left].sort((a, b) => a.sequenceNumber - b.sequenceNumber).map(p => {
+        if (!plans.has(p.floorPlanId)) return p;
+        const seq = (next.get(p.floorPlanId) ?? 0) + 1;
+        next.set(p.floorPlanId, seq);
+        return p.sequenceNumber === seq ? p : { ...p, sequenceNumber: seq };
+      }),
+      rooms: s.rooms.filter(r => !rooms.has(r.id)),
+      captures: s.captures.filter(c => !gone.has(c.id)),
+      tours: s.tours.filter(t => !t.captureId || !gone.has(t.captureId)),
+    };
+  });
+  return { pinIds, captureIds };
+}
 
 function keepPrimaryProjectData(data: WorkflowDataState): WorkflowDataState {
   const projectIds = primaryProjectIds(data.projects);
@@ -2341,6 +2383,52 @@ export const useWorkflowStore = create<WorkflowState>()(
     }
   },
 
+  async removeTowerFloorPlans({ towerId, floorPlanIds, includeCaptured, onProgress }) {
+    if (!isManagerOrAdmin(useAuthStore.getState().user)) throw new Error('Only managers and admins can remove floor plans.');
+    const { workflowApiService } = await import('@/services/workflowApiService');
+    const tower = get().towers.find(t => t.id === towerId);
+    const labelOf = new Map(get().floorPlans.map(fp => [fp.id, fp.floorLabel]));
+    const kept: string[] = [];
+    let removed = 0;
+    let failure: unknown = null;
+    for (let i = 0; i < floorPlanIds.length; i += IMPORT_BATCH) {
+      const batch = floorPlanIds.slice(i, i + IMPORT_BATCH);
+      try {
+        const { value: res } = await withRetry(() => workflowApiService.removeTowerFloorPlans(towerId, batch, includeCaptured));
+        const plans = new Set(res.removedPlanIds);
+        const gonePins = new Set(res.removedPinIds);
+        dropPinsLocally(get().capturePins.filter(p => plans.has(p.floorPlanId) || gonePins.has(p.id)));
+        addTombstones(...plans);
+        cancelWritesForEntityIds(...plans);
+        set(s => ({
+          floorPlans: s.floorPlans.filter(fp => !plans.has(fp.id)),
+          floors: s.floors.map(f => (f.floorPlanId && plans.has(f.floorPlanId) ? { ...f, floorPlanId: undefined } : f)),
+        }));
+        removed += plans.size;
+        kept.push(...res.keptPlanIds.map(id => labelOf.get(id) ?? 'a floor'));
+      } catch (err) {
+        failure = err;
+        break;
+      }
+      onProgress?.(Math.min(i + batch.length, floorPlanIds.length), floorPlanIds.length);
+    }
+    // Whatever happened, show what the server really holds.
+    await get().resyncFromServer(tower?.projectId);
+    if (removed) {
+      pushAudit(
+        set, 'floor_plan_deleted', 'floor_plan', towerId, tower?.name ?? 'Tower', tower?.projectId ?? '',
+        `Removed ${removed} floor plan${removed === 1 ? '' : 's'} from ${tower?.name ?? 'a tower'}`,
+      );
+    }
+    if (failure) {
+      throw new Error(
+        `Stopped after removing ${removed} of ${floorPlanIds.length} floor plans (${(failure as { message?: string }).message || 'connection problem'}). `
+        + 'Press Remove again to continue with the rest.',
+      );
+    }
+    return { removed, kept };
+  },
+
   async importTowerLayout({ targetTowerId, sourceTowerId, onProgress }) {
     const { workflowApiService } = await import('@/services/workflowApiService');
     const target = get().towers.find(t => t.id === targetTowerId);
@@ -2862,38 +2950,7 @@ export const useWorkflowStore = create<WorkflowState>()(
     const wanted = new Set(ids);
     const pins = get().capturePins.filter(p => wanted.has(p.id));
     if (!pins.length) return;
-    const pinIds = pins.map(p => p.id);
-    const captureIds = pins.flatMap(p => p.captureIds ?? []);
-    // Same order as deleteCapturePin: tombstones first, then drop unsent changes for these points.
-    addTombstones(...pinIds, ...captureIds);
-    cancelWritesForEntityIds(...pinIds, ...pins.map(p => p.roomId));
-    cancelPendingDeletesForEntityIds(...pinIds);
-    for (const id of pinIds) {
-      removePendingUploadPin(id);
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('workflow:capture-pin-deleted', { detail: { pinId: id } }));
-      }
-    }
-    set(s => {
-      const left = s.capturePins.filter(p => !wanted.has(p.id));
-      const stillUsed = new Set(left.map(p => p.roomId));
-      const rooms = new Set(pins.map(p => p.roomId).filter(r => r && !stillUsed.has(r)));
-      const ownCaptures = new Set(captureIds);
-      const gone = new Set(s.captures.filter(c => ownCaptures.has(c.id) || rooms.has(c.roomId)).map(c => c.id));
-      const plans = new Set(pins.map(p => p.floorPlanId));
-      const next = new Map<string, number>();
-      return {
-        capturePins: [...left].sort((a, b) => a.sequenceNumber - b.sequenceNumber).map(p => {
-          if (!plans.has(p.floorPlanId)) return p;
-          const seq = (next.get(p.floorPlanId) ?? 0) + 1;
-          next.set(p.floorPlanId, seq);
-          return p.sequenceNumber === seq ? p : { ...p, sequenceNumber: seq };
-        }),
-        rooms: s.rooms.filter(r => !rooms.has(r.id)),
-        captures: s.captures.filter(c => !gone.has(c.id)),
-        tours: s.tours.filter(t => !t.captureId || !gone.has(t.captureId)),
-      };
-    });
+    const { pinIds, captureIds } = dropPinsLocally(pins);
     mirrorApi('deleteCapturePins', [floorPlanId, pinIds, captureIds.length > 0]);
     pushAudit(
       set, 'capture_pin_deleted', 'capture_pin', floorPlanId, `${pins.length} points`, pins[0].projectId ?? null,

@@ -122,6 +122,12 @@ export default function ImportTowerDialog({ open, onClose, projectId, towerId }:
                 {preview.willSkip > 0 && `; ${preview.willSkip} floor${preview.willSkip === 1 ? '' : 's'} already filled here will be left as they are`}.
               </Typography>
             )}
+            {preview?.willCopy === 0 && preview.willSkip > 0 && (
+              <Alert severity="info" data-testid="import-tower-blocked" sx={{ mt: 1.5 }}>
+                Every matching floor here already has its own plan or points, so there is nothing to copy. To replace them,
+                close this, use &quot;Remove All Plans&quot; on this page, then import again.
+              </Alert>
+            )}
             {busy && (
               <Box sx={{ mt: 1.5 }}>
                 <LinearProgress variant={progress ? 'determinate' : 'indeterminate'} value={progress ? (progress.done / Math.max(progress.total, 1)) * 100 : 0} sx={{ borderRadius: '99px', height: 6 }} />
