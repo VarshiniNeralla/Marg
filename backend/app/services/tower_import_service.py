@@ -335,6 +335,10 @@ async def floor_layout(
 _NO_PHOTOS = {"$and": [{"$or": [{f: []}, {f: None}]} for f in ("captureIds", "capture_ids")]}
 
 
+def _backup_id(job_id: str, floor_id: str) -> str:
+    return f"points-{job_id}-{floor_id}"
+
+
 async def fill_floor(
     db: AsyncIOMotorDatabase, *, org_id: str, target_floor: dict[str, Any], source: list[dict[str, Any]], replace: bool,
     created_by: str, job_id: str,
@@ -381,7 +385,7 @@ async def _fill_floor_locked(
     plan = plans[owned.index(max(owned))]
     plan_id = _key(plan)
 
-    backup_id = f"points-{job_id}-{_key(target_floor)}"
+    backup_id = _backup_id(job_id, _key(target_floor))
     old: dict[str, dict[str, Any]] = {}   # the floor as it was before this copy, by point id
     if replace and others:
         # Saved once, before the first change; a repeated attempt must not overwrite it with a half replaced floor.
@@ -398,11 +402,9 @@ async def _fill_floor_locked(
         return bool(pin.get("captureIds") or pin.get("capture_ids")) or str(pin.get("roomId") or pin.get("room_id") or "") in photographed
 
     kept = [p for p in others if has_photos(p)]
-    def was_layout(pin: dict[str, Any]) -> bool:
-        before = old.get(str(pin["_id"]))   # not as it is now: an interrupted attempt may have filled in its name
-        return bool(before) and bool(before.get("isPredefined") or all(_names(before)))
-
-    going = [p for p in others if was_layout(p) and not has_photos(p)]
+    # Every old point without photos goes, also one without a name: uploading a new plan clears the names of the points
+    # on it, and leaving those behind would mix two layouts. What was added after the backup was saved stays.
+    going = [p for p in others if str(p["_id"]) in old and not has_photos(p)]
     leaving = {str(p["_id"]) for p in going}
     staying = [p for p in others if str(p["_id"]) not in leaving]
     fills: list[tuple[Any, dict[str, str]]] = []
@@ -435,7 +437,10 @@ async def _fill_floor_locked(
         # Noted first: if this stops right after the removal, the repeat no longer finds these points.
         await db["capture_pin_backups"].update_one({"_id": backup_id}, {"$addToSet": {"removedPinIds": {"$each": [str(i) for i in ids]}}})
         await pins_c.delete_many({"orgId": org_id, "_id": {"$in": ids}, **_NO_PHOTOS})
-        still = [str(p["_id"]) for p in await pins_c.find({"orgId": org_id, "_id": {"$in": ids}}, {"_id": 1}).to_list(length=None)]
+        left = await pins_c.find({"orgId": org_id, "_id": {"$in": ids}}).to_list(length=None)
+        if stuck := [p for p in left if not has_photos(p)]:   # only a photo that has just arrived may keep a point
+            raise RuntimeError(f"{len(stuck)} of its old points could not be removed")
+        still = [str(p["_id"]) for p in left]
         late = len(still)
         if still:
             await db["capture_pin_backups"].update_one({"_id": backup_id}, {"$pull": {"removedPinIds": {"$in": still}}})
@@ -695,6 +700,13 @@ class TowerImportService:
                 "orgId": org_id, "floorPlanId": {"$in": _ids(plan)}, **({"copyJobId": copy_job_id} if copy_job_id else {})})
             if there < int(r.get("pins") or 0):
                 changed.append({"floor": r["floor"], "reason": f"{there} of its {r['pins']} points are there"})
+                continue
+            before = await self._db["capture_pin_backups"].find_one(
+                {"_id": _backup_id(copy_job_id, r["floorId"]), "orgId": org_id}, {"pins._id": 1}) if copy_job_id else None
+            old = [p["_id"] for p in (before or {}).get("pins") or []]
+            extra = (await _count_ids(self._db, "capture_pins", org_id, old) if old else 0) - int(r.get("kept") or 0)
+            if extra > 0:
+                changed.append({"floor": r["floor"], "reason": f"{extra} of its old points are still there"})
         return changed
 
     async def _finish(self, job_id: str, state: str, error: str = "", changed: Optional[list[dict[str, str]]] = None) -> None:

@@ -10,6 +10,7 @@ from mongomock_motor import AsyncMongoMockClient
 from app.api.v1.endpoints import workflow as wf
 from app.core.exceptions import ValidationException
 from app.services import tower_import_service as tis
+from app.services.predefined_pins_service import PredefinedPinsService
 from tests.unit.test_tower_import_job import _all, _drain, _jobs
 
 ORG = "o1"
@@ -87,15 +88,14 @@ async def _busy_floor(db):
 
 async def assert_replaced(db):
     here = {p["id"]: p for p in await _all(db, "capture_pins", floorId="f1")}
-    assert not {"old1", "old2"} & set(here) and {"photo", "roomphoto", "blank"} <= set(here)
+    assert not {"old1", "old2"} & set(here) and {"photo", "roomphoto"} <= set(here) and "blank" not in here
     assert here["photo"]["captureIds"] == ["c1"] and (here["photo"]["flatName"], here["photo"]["roomName"]) == ("Flat X", "Study")
-    assert (here["blank"]["flatName"], here["blank"]["roomName"]) == ("Flat 2", "Room 2")
-    # Point 0 lies under "photo", point 2 is now "blank", point 5 is "roomphoto": none of them gets a second copy.
-    assert sorted(p["roomName"] for p in here.values() if p.get("copyJobId")) == ["Room 1", "Room 3", "Room 4", "Room 6"]
+    # Point 0 lies under "photo" and point 5 is "roomphoto": neither gets a second copy.
+    assert sorted(p["roomName"] for p in here.values() if p.get("copyJobId")) == ["Room 1", "Room 2", "Room 3", "Room 4", "Room 6"]
     backup, = await _all(db, "capture_pin_backups")
     assert sorted(p["id"] for p in backup["pins"]) == ["blank", "old1", "old2", "photo", "roomphoto"]
     assert next(p for p in backup["pins"] if p["id"] == "blank")["roomName"] == ""
-    assert sorted(backup["removedPinIds"]) == ["old1", "old2"]
+    assert sorted(backup["removedPinIds"]) == ["blank", "old1", "old2"]
 
 
 @pytest.mark.asyncio
@@ -119,7 +119,7 @@ async def test_replace_keeps_photos_and_backs_up(db):
     assert (job["state"], job["floorsReplaced"], job["pinsKept"]) == ("completed", 1, 2)
     await assert_replaced(db)
     await assert_filled(db, ["f2"])
-    assert sorted((await wf.points_copy_removed(started["jobId"], CTX, db))["data"]) == ["old1", "old2"]
+    assert sorted((await wf.points_copy_removed(started["jobId"], CTX, db))["data"]) == ["blank", "old1", "old2"]
 
 
 class Killed(BaseException):
@@ -210,7 +210,7 @@ async def test_a_photo_that_arrives_during_a_replace_saves_its_point(db, monkeyp
     started = await _start(db, ["f1"], replace=True)
     await _drain()
     assert (await db["capture_pins"].find_one({"_id": "old2"}))["captureIds"] == ["new-photo"]
-    assert (await wf.points_copy_removed(started["jobId"], CTX, db))["data"] == ["old1"]
+    assert sorted((await wf.points_copy_removed(started["jobId"], CTX, db))["data"]) == ["blank", "old1"]
 
 
 @pytest.mark.asyncio
@@ -234,7 +234,7 @@ async def test_points_that_do_not_arrive_are_reported_and_the_old_layout_stays(d
     await _drain()
     await assert_filled(db, ["f2"])
     if replace:
-        assert len([p for p in await _all(db, "capture_pins", floorId="f1") if p.get("copyJobId")]) == 4
+        assert len([p for p in await _all(db, "capture_pins", floorId="f1") if p.get("copyJobId")]) == 5
 
 
 @pytest.mark.asyncio
@@ -276,3 +276,49 @@ async def test_emptying_a_floor_and_copying_again_gives_new_ids(db):
     await _drain()
     assert not old & {p["id"] for p in await _all(db, "capture_pins", floorId="f1")}
     await assert_filled(db, ["f1"])
+
+
+async def _first_layout_then_new_plan(db):
+    """What happened in Tower 3: points were copied, every plan was uploaded again, then the source was annotated anew."""
+    await _start(db, EMPTY)
+    await _drain()
+    await db["capture_pins"].update_one({"floorId": "f2", "roomName": "Room 3"}, {"$set": {"captureIds": ["c9"]}})
+    for f in EMPTY:
+        await PredefinedPinsService(db).mark_plan_needs_reannotate(org_id=ORG, floor_plan_id=f"fp{f[1:]}")
+    await db["capture_pins"].delete_many({"floorId": "f0"})
+    await db["capture_pins"].insert_many(
+        [_pin(f"n{k}", "fp0", "f0", k + 1, 10.0 * k + 4, flat=f"Flat {k}", room=f"Room {k}") for k in range(POINTS)])
+
+
+@pytest.mark.asyncio
+async def test_replace_after_a_new_plan_leaves_only_the_new_layout(db):
+    await _first_layout_then_new_plan(db)
+    assert not any(p.get("roomName") for p in await _all(db, "capture_pins", floorId="f1"))   # the new plan cleared the names
+    await _start(db, EMPTY, replace=True)
+    await _drain()
+    job = (await _jobs(db))[0]
+    assert (job["state"], job["floorsReplaced"], job["pinsKept"]) == ("completed", 4, 1)
+    await assert_filled(db, ["f1", "f3", "f4"])
+    there = await _all(db, "capture_pins", floorId="f2")   # the point with a photo stays, and its room is not added twice
+    assert sorted(p["roomName"] for p in there) == [f"Room {k}" for k in range(POINTS)]
+    assert [p["captureIds"] for p in there if p["roomName"] == "Room 3"] == [["c9"]]
+
+
+@pytest.mark.asyncio
+async def test_old_points_left_behind_are_never_called_finished(db, monkeypatch):
+    await _first_layout_then_new_plan(db)
+    monkeypatch.setattr(tis, "_NO_PHOTOS", {"_id": "matches nothing"})   # the removal silently removes nothing
+    await _start(db, ["f1"], replace=True)
+    await _drain()
+    job = (await _jobs(db))[0]
+    assert job["state"] != "completed" and "Floor 1" in str(job["changed"]) + str(job["failed"])
+
+
+@pytest.mark.asyncio
+async def test_import_annotations_after_a_new_plan_leaves_only_the_new_layout(db):
+    await _first_layout_then_new_plan(db)
+    await db["capture_pins"].insert_one(_pin("tapped", "fp1", "f1", 50, 97.0, flat="", room="", isPredefined=False))
+    await PredefinedPinsService(db).copy_pins_from_floor(org_id=ORG, target_floor_id="f1", source_floor_id="f0", created_by="u")
+    there = {p["id"]: p for p in await _all(db, "capture_pins", floorId="f1")}
+    assert there.pop("tapped")   # an unnamed point someone added by hand may be waiting for its photo
+    assert sorted((p["x"], p["roomName"]) for p in there.values()) == [(10.0 * k + 4, f"Room {k}") for k in range(POINTS)]
