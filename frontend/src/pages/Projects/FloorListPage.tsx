@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { Box, Typography, Dialog, DialogTitle, DialogContent, DialogActions, Button, Tooltip, IconButton, TextField, Pagination, useMediaQuery, useTheme } from '@mui/material';
-import { ArrowBackRounded, LayersRounded, DeleteRounded, AddRounded, EditRounded, ContentCopyRounded, UploadFileRounded, PinDropRounded } from '@mui/icons-material';
+import { ArrowBackRounded, LayersRounded, DeleteRounded, AddRounded, EditRounded, ContentCopyRounded, UploadFileRounded, PinDropRounded, DeleteSweepRounded } from '@mui/icons-material';
 import { colors, motion } from '@theme/tokens';
 import { useWorkflowStore } from '@store/workflowStore';
 import { useAuthStore, isAdmin, isManagerOrAdmin } from '@store/authStore';
 import ImportTowerDialog from '@/features/projects/ImportTowerDialog';
+import RemovePlansDialog from '@/features/projects/RemovePlansDialog';
 import BulkUploadPlansDialog from '@/features/projects/BulkUploadPlansDialog';
 import BulkCopyPointsDialog from '@/features/projects/BulkCopyPointsDialog';
 import { getProjectById, getFloorsByTower, enrichFloorStats } from '@store/workflowSelectors';
@@ -45,6 +46,7 @@ export default function FloorListPage() {
   const [importOpen, setImportOpen] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [pointsOpen, setPointsOpen] = useState(false);
+  const [removeOpen, setRemoveOpen] = useState(false);
   const canManagePlans = isManagerOrAdmin(user);
   const floorToDelete = towerFloors.find(f => f.id === deleteTarget);
   const floorToEdit   = towerFloors.find(f => f.id === editTarget);
@@ -126,11 +128,12 @@ export default function FloorListPage() {
           <Typography sx={{ fontSize: '0.6875rem', fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: colors.textMuted, mb: 1 }}>
             Set up many floors at once
           </Typography>
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3, 1fr)' }, gap: { xs: 1, sm: 1.5 } }}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(2, 1fr)' }, gap: { xs: 1, sm: 1.5 } }}>
             {[
               { id: 'import-from-tower', icon: <ContentCopyRounded />, title: 'Import from Tower', text: 'Copy every plan and its points from another tower', open: () => setImportOpen(true) },
               { id: 'bulk-upload-plans', icon: <UploadFileRounded />, title: 'Bulk Upload Plan', text: 'One plan file onto many floors', open: () => setBulkOpen(true) },
               { id: 'bulk-copy-points', icon: <PinDropRounded />, title: 'Copy Points to Floors', text: 'One floor\'s points onto many floors', open: () => setPointsOpen(true) },
+              { id: 'remove-all-plans', icon: <DeleteSweepRounded />, title: 'Remove All Plans', text: 'Clear the floor plans of this tower', open: () => setRemoveOpen(true), danger: true },
             ].map(t => (
               <Box
                 key={t.id} role="button" tabIndex={0} data-testid={t.id} onClick={t.open}
@@ -141,7 +144,7 @@ export default function FloorListPage() {
                   '&:hover, &:focus-visible': { borderColor: colors.primary, backgroundColor: colors.primarySoft, boxShadow: '0 4px 14px rgba(37,99,235,0.10)' },
                 }}
               >
-                <Box sx={{ width: 40, height: 40, borderRadius: '12px', flexShrink: 0, display: 'grid', placeItems: 'center', backgroundColor: colors.primarySoft, color: colors.primary, '& svg': { fontSize: 20 } }}>
+                <Box sx={{ width: 40, height: 40, borderRadius: '12px', flexShrink: 0, display: 'grid', placeItems: 'center', backgroundColor: t.danger ? colors.dangerBg : colors.primarySoft, color: t.danger ? colors.danger : colors.primary, '& svg': { fontSize: 20 } }}>
                   {t.icon}
                 </Box>
                 <Box sx={{ minWidth: 0 }}>
@@ -239,6 +242,7 @@ export default function FloorListPage() {
 
       <ImportTowerDialog open={importOpen} onClose={() => setImportOpen(false)} projectId={project.id} towerId={tower.id} />
       <BulkCopyPointsDialog open={pointsOpen} onClose={() => setPointsOpen(false)} towerId={tower.id} />
+      <RemovePlansDialog open={removeOpen} onClose={() => setRemoveOpen(false)} towerId={tower.id} />
       <BulkUploadPlansDialog open={bulkOpen} onClose={() => setBulkOpen(false)} projectId={project.id} towerId={tower.id} />
 
       {/* Add Floor dialog */}

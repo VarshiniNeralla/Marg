@@ -3125,6 +3125,64 @@ async def _labeled_pin_count(db: AsyncIOMotorDatabase, org_id: str, plan: dict[s
     })
 
 
+@router.post("/towers/{tower_id}/remove-floor-plans", summary="Remove many floor plans of one tower")
+async def remove_tower_floor_plans(
+    tower_id: str, payload: dict[str, Any], ctx: CallerContext, db: DB,
+    _=Depends(require_permission("floorPlans", "delete")),
+):
+    """Removes exactly the plans listed in ``floorPlanIds``, with their points, through the same steps as deleting one
+    plan (everything is copied to the recycle bin first). Floors stay.
+
+    Unless ``includeCaptured`` is true, a plan with a photo on any of its points is left completely alone and reported
+    in ``keptPlanIds``. Safe to repeat: a plan that is already gone counts as removed.
+    """
+    plan_ids = list(dict.fromkeys(p for p in (payload.get("floorPlanIds") or []) if isinstance(p, str) and p))
+    if not plan_ids:
+        raise ValidationException("floorPlanIds is required")
+    include_captured = payload.get("includeCaptured") is True
+    await _assert_id_in_scope(db, ctx, "towers", tower_id)
+    removed: list[str] = []
+    kept: list[str] = []
+    pins_removed: list[str] = []
+    for plan_id in plan_ids:
+        plan = await db["floor_plans"].find_one({"_id": _id_filter(plan_id), "orgId": ctx.org_id})
+        if not plan:
+            removed.append(plan_id)
+            continue
+        floor_id = str(plan.get("floorId") or "")
+        floor = await db["floors"].find_one({"_id": _id_filter(floor_id), "orgId": ctx.org_id}, {"towerId": 1}) if floor_id else None
+        if str((floor or {}).get("towerId") or plan.get("towerId") or "") != tower_id:
+            raise ValidationException("A floor plan in the list belongs to another tower")
+        where: list[dict[str, Any]] = [{"floorPlanId": plan_id}]
+        # Points left over from an earlier plan would still block an import, so they go with the floor's last plan.
+        if floor_id and not await db["floor_plans"].find_one(
+            {"orgId": ctx.org_id, "floorId": floor_id, "_id": {"$ne": plan["_id"]}}, {"_id": 1}
+        ):
+            where.append({"floorId": floor_id})
+        pins = await db["capture_pins"].find({"orgId": ctx.org_id, "$or": where}).to_list(length=None)
+        if pins and not include_captured:
+            rooms = list({str(p.get("roomId") or p.get("room_id") or "") for p in pins} - {""})
+            if any(p.get("captureIds") or p.get("capture_ids") for p in pins) or (
+                rooms and await db["captures"].find_one({"orgId": ctx.org_id, "roomId": {"$in": rooms}}, {"_id": 1})
+            ):
+                kept.append(plan_id)
+                continue
+        if pins:
+            ids = [str(p["_id"]) for p in pins]
+            result = await delete_capture_pins(
+                plan_id, {"pinIds": ids, "includeCaptured": include_captured}, ctx, db)
+            still_there = set(result["data"]["keptPinIds"])
+            pins_removed += [i for i in ids if i not in still_there]
+            if still_there:  # a photo arrived in the meantime
+                kept.append(plan_id)
+                continue
+        await delete_floor_plan(plan_id, ctx, db)
+        removed.append(plan_id)
+    return success_response(
+        data={"removedPlanIds": removed, "keptPlanIds": kept, "removedPinIds": pins_removed}, message="Floor plans removed",
+    )
+
+
 @router.post(
     "/towers/{target_tower_id}/import-from/{source_tower_id}",
     summary="Copy every floor plan and its capture points from another tower of the same project",
