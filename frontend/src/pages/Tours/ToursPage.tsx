@@ -1,3 +1,4 @@
+import { useStickyPage, useStickyState } from '@/hooks/useStickyPage';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { ensureProjectLoaded } from '@store/workspaceLoad';
 import { Link } from 'react-router-dom';
@@ -202,8 +203,8 @@ export default function ToursPage() {
   const [towerId, setTowerId]     = useState<string>(() => sessionStorage.getItem(`tours_towerId_${sessionUserKey}`) || '');
   const [floorId, setFloorId]     = useState<string>(() => sessionStorage.getItem(`tours_floorId_${sessionUserKey}`) || '');
   
-  const [sortOrder, setSortOrder]     = useState<'latest' | 'oldest'>('latest');
-  const [viewMode, setViewMode]       = useState<'all' | 'favorites'>('all');
+  const [sortOrder, setSortOrder]     = useStickyState<'latest' | 'oldest'>('tours-sort', 'latest');
+  const [viewMode, setViewMode]       = useStickyState<'all' | 'favorites'>('tours-view', 'all');
   const [menuAnchor, setMenuAnchor]   = useState<null | HTMLElement>(null);
   const [towerMenuAnchor, setTowerMenuAnchor] = useState<null | HTMLElement>(null);
   const [floorMenuAnchor, setFloorMenuAnchor] = useState<null | HTMLElement>(null);
@@ -229,7 +230,7 @@ export default function ToursPage() {
   );
   
   const [deleteTarget, setDeleteTarget] = useState<any>(null);
-  const [page, setPage] = useState(1);
+  const [wantedPage, setPage] = useStickyPage('tours', [projectId, towerId, floorId, sortOrder, viewMode]);
   const toursPerPage = isMobile ? TOURS_PAGE_SIZE_MOBILE : TOURS_PAGE_SIZE_DESKTOP;
 
   const handleProjectSelect = (id: string) => { 
@@ -275,6 +276,7 @@ export default function ToursPage() {
   }, [allTours, projectId, towerId, floorId, availableFloors, sortOrder, viewMode, favoriteIds]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / toursPerPage));
+  const page = Math.min(wantedPage, totalPages);
   const paginatedTours = useMemo(
     () => filtered.slice((page - 1) * toursPerPage, page * toursPerPage),
     [filtered, page, toursPerPage],
@@ -286,14 +288,6 @@ export default function ToursPage() {
       if (!resolveTourThumbnailUrl(t as typeof t & Record<string, unknown>, [])) void ensureProjectLoaded(t.projectId);
     }
   }, [paginatedTours]);
-
-  useEffect(() => {
-    setPage(1);
-  }, [projectId, towerId, floorId, sortOrder, viewMode]);
-
-  useEffect(() => {
-    if (page > totalPages) setPage(totalPages);
-  }, [page, totalPages]);
 
   const selectedProject = projects.find(p => p.id === projectId);
   const selectedTower   = availableTowers.find(t => t.id === towerId);

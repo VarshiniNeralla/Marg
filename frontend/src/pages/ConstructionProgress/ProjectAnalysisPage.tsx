@@ -1,3 +1,4 @@
+import { useStickyPage, useStickyState } from '@/hooks/useStickyPage';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useWorkspaceTotals } from '@shared/components/ProjectLoading/useWorkspaceTotals';
 import {
@@ -116,10 +117,11 @@ export default function ProjectAnalysisPage() {
   }, [allProjects, byProject]);
   const canRun = useAuthStore(s => isManagerOrAdmin(s.user));
   const projectId = params.get('project') ?? '';
-  const [filter, setFilter] = useState<StatusFilter>('all');
-  const [sortKey, setSortKey] = useState<SortKey>('tower');
-  const [dir, setDir] = useState<SortDir>('asc');
-  const [page, setPage] = useState(1);
+  const [filter, setFilter] = useStickyState<StatusFilter>('analysis-filter', 'all');
+  const [sortKey, setSortKey] = useStickyState<SortKey>('analysis-sort', 'tower');
+  const [dir, setDir] = useStickyState<SortDir>('analysis-dir', 'asc');
+  // A different filter, sort or project starts again from the first page.
+  const [page, setPage] = useStickyPage('analysis', [projectId, filter, sortKey, dir]);
 
   // Pick the first listed project when none is chosen, or when the chosen one is not in the list (no captures).
   useEffect(() => {
@@ -160,9 +162,6 @@ export default function ProjectAnalysisPage() {
   );
   const counts = useMemo(() => filterCounts(analysedFloors), [analysedFloors]);
   const paged = useMemo(() => pageSlice(rows, page, FLOORS_PAGE_SIZE), [rows, page]);
-
-  // A different filter, sort or project starts again from the first page.
-  useEffect(() => { setPage(1); }, [filter, sortKey, dir, projectId]);
 
   const onSort = (k: SortKey) => {
     if (k === sortKey) setDir(d => (d === 'asc' ? 'desc' : 'asc'));

@@ -442,26 +442,12 @@ interface WorkflowState {
     targetFloorPlanId?: string;
     sourceFloorPlanId?: string;
   }) => Promise<number>;
-  /** Copy all floor plans + capture points of `sourceTowerId` into `targetTowerId` (same project); additive only. */
-  importTowerLayout: (args: { targetTowerId: string; sourceTowerId: string; onProgress?: (done: number, total: number) => void }) => Promise<{
-    imported: { floor: string; pins: number; note?: string }[];
-    skipped: { floor: string; reason: string }[];
-    floorsCreated: number;
-    pinsCopied: number;
-  }>;
   /** Remove these floor plans of one tower, with their points. Waits for the server, so an import can follow at once. */
   removeTowerFloorPlans: (args: {
     towerId: string; floorPlanIds: string[]; includeCaptured: boolean; onProgress?: (done: number, total: number) => void;
   }) => Promise<{ removed: number; kept: string[] }>;
-  /** Copy one floor's labelled points onto several floors that have a plan but no points; additive only. */
-  bulkCopyPinsToFloors: (args: {
-    sourceFloorId: string; sourceFloorPlanId?: string; targetFloorIds: string[]; replaceExisting?: boolean;
-    onProgress?: (done: number, total: number) => void;
-  }) => Promise<{
-    copied: { floor: string; pins: number; replaced: number; keptWithPhotos: number }[];
-    skipped: { floor: string; reason: string }[];
-    pinsCopied: number;
-  }>;
+  /** Drop points the server has already removed (an old layout that was replaced), and keep them from coming back. */
+  dropReplacedPins: (ids: string[]) => void;
   /** Re-read the server's data and merge it in (after a bulk operation, whatever its outcome). */
   resyncFromServer: (projectId?: string) => Promise<void>;
   setFloorPlanPinsVisible: (floorPlanId: string, visible: boolean) => void;
@@ -775,7 +761,6 @@ export function highestIdSuffix(data: Partial<WorkflowDataState>): number {
 
 /** Floors sent to the server per request when importing a tower, and per request when copying points. */
 const IMPORT_BATCH = 4;
-const PIN_COPY_BATCH = 4;
 
 /** Run a server call, retrying when the connection fails or times out. Every bulk endpoint is safe to repeat. */
 async function withRetry<T>(call: () => Promise<T>, attempts = 3): Promise<{ value: T; attempts: number }> {
@@ -2383,6 +2368,13 @@ export const useWorkflowStore = create<WorkflowState>()(
     }
   },
 
+  dropReplacedPins(ids) {
+    const gone = new Set(ids);
+    // A photo taken on this device that has not reached the server yet keeps its point.
+    const uploading = pendingUploadPins();
+    dropPinsLocally(get().capturePins.filter(p => gone.has(p.id) && !p.captureIds?.length && !uploading.has(p.id)));
+  },
+
   async removeTowerFloorPlans({ towerId, floorPlanIds, includeCaptured, onProgress }) {
     if (!isManagerOrAdmin(useAuthStore.getState().user)) throw new Error('Only managers and admins can remove floor plans.');
     const { workflowApiService } = await import('@/services/workflowApiService');
@@ -2412,8 +2404,9 @@ export const useWorkflowStore = create<WorkflowState>()(
       }
       onProgress?.(Math.min(i + batch.length, floorPlanIds.length), floorPlanIds.length);
     }
-    // Whatever happened, show what the server really holds.
-    await get().resyncFromServer(tower?.projectId);
+    // Whatever happened, show what the server really holds. Not waited for: it re-reads the whole project, and the
+    // removed plans are already gone from the screen.
+    void get().resyncFromServer(tower?.projectId).catch(() => undefined);
     if (removed) {
       pushAudit(
         set, 'floor_plan_deleted', 'floor_plan', towerId, tower?.name ?? 'Tower', tower?.projectId ?? '',
@@ -2427,201 +2420,6 @@ export const useWorkflowStore = create<WorkflowState>()(
       );
     }
     return { removed, kept };
-  },
-
-  async importTowerLayout({ targetTowerId, sourceTowerId, onProgress }) {
-    const { workflowApiService } = await import('@/services/workflowApiService');
-    const target = get().towers.find(t => t.id === targetTowerId);
-    const source = get().towers.find(t => t.id === sourceTowerId);
-
-    // Floors of the source tower that have a plan, by number. They are sent a few at a time: one request for a whole
-    // tower ran long enough for the connection to be cut while the server was still saving, which showed an error
-    // although the work was completing.
-    const sourceFloors = get().floors.filter(f => f.towerId === sourceTowerId);
-    const numbers = sourceFloors
-      .filter(f => get().floorPlans.some(fp => fp.floorId === f.id))
-      .map(f => f.number)
-      .sort((a, b) => a - b);
-    const batches: number[][] = [];
-    for (let i = 0; i < numbers.length; i += IMPORT_BATCH) batches.push(numbers.slice(i, i + IMPORT_BATCH));
-
-    // Source floors whose matching floor here was ALREADY filled before this run started: a skip for one of them is
-    // genuine. Any other floor that reports "already has ..." was saved by an earlier attempt of this same run.
-    const filledBefore = new Set(
-      sourceFloors
-        .filter(sf => {
-          const own = get().floors.find(f => f.towerId === targetTowerId && f.number === sf.number);
-          return !!own && (get().floorPlans.some(fp => fp.floorId === own.id) || get().capturePins.some(p => p.floorId === own.id));
-        })
-        .map(sf => sf.label),
-    );
-    const imported: { floor: string; pins: number; note?: string }[] = [];
-    const skipped: { floor: string; reason: string }[] = [];
-    let floorsCreated = 0;
-    let done = 0;
-    let failure: unknown = null;
-
-    const mergeReply = (result: Awaited<ReturnType<typeof workflowApiService.importTowerLayout>>) => {
-      const newFloors = result.floors ?? [];
-      const newPlans = result.floorPlans ?? [];
-      const newPins = result.pins ?? [];
-      // The server already saved all of this: add only what is new. Anything the tower already had locally is kept
-      // exactly as it is.
-      set(s => {
-        const floorIds = new Set(s.floors.map(f => f.id));
-        const planIds = new Set(s.floorPlans.map(fp => fp.id));
-        const pinIds = new Set(s.capturePins.map(p => p.id));
-        const planByFloor = new Map(newPlans.map(fp => [fp.floorId, fp.id]));
-        const added = newFloors.filter(f => !floorIds.has(f.id));
-        return {
-          floors: [
-            ...s.floors.map(f => (planByFloor.has(f.id) && !f.floorPlanId ? { ...f, floorPlanId: planByFloor.get(f.id) } : f)),
-            ...added.map(f => ({ ...f, towerId: targetTowerId, floorPlanId: planByFloor.get(f.id) ?? f.floorPlanId })),
-          ],
-          floorPlans: [...s.floorPlans, ...newPlans.filter(fp => !planIds.has(fp.id))],
-          capturePins: [
-            ...s.capturePins,
-            ...newPins.filter(p => !pinIds.has(p.id)).map((p, index) => ({
-              ...p,
-              floorPlanId: p.floorPlanId,
-              towerId: p.towerId || targetTowerId,
-              projectId: p.projectId || target?.projectId || '',
-              captureIds: p.captureIds ?? [],
-              sequenceNumber: p.sequenceNumber ?? index + 1,
-              label: p.label || p.roomName,
-              isPredefined: true as const,
-              source: (p.source as WfCapturePin['source']) || 'copied',
-              createdBy: p.createdBy ?? 'You',
-              createdAt: typeof p.createdAt === 'string' ? p.createdAt : 'Just now',
-            })),
-          ],
-          towers: result.floorsCreated
-            ? s.towers.map(t => (t.id === targetTowerId ? { ...t, floors: t.floors + result.floorsCreated } : t))
-            : s.towers,
-          projects: result.floorsCreated && target
-            ? s.projects.map(p => (p.id === target.projectId ? { ...p, floors: p.floors + result.floorsCreated, lastUpdated: 'Just now' } : p))
-            : s.projects,
-        };
-      });
-    };
-
-    for (const batch of batches) {
-      try {
-        const { value: result, attempts } = await withRetry(
-          () => workflowApiService.importTowerLayout(targetTowerId, sourceTowerId, batch),
-        );
-        mergeReply(result);
-        imported.push(...result.imported);
-        for (const sk of result.skipped) {
-          // On a repeated attempt the first one had already saved this floor before the connection dropped.
-          if (attempts > 1 && /^already has/.test(sk.reason) && !filledBefore.has(sk.floor)) imported.push({ floor: sk.floor, pins: 0 });
-          else skipped.push(sk);
-        }
-        floorsCreated += result.floorsCreated;
-      } catch (err) {
-        failure = err;
-        break;
-      }
-      done += batch.length;
-      onProgress?.(done, numbers.length);
-    }
-
-    // Whatever happened, show what the server really holds.
-    await get().resyncFromServer(target?.projectId);
-
-    if (failure) {
-      const e = failure as { message?: string };
-      throw new Error(
-        `The import was interrupted after ${done} of ${numbers.length} floors (${e.message || 'connection problem'}). `
-        + 'Nothing was lost; press Import again and it continues with the remaining floors.',
-      );
-    }
-
-    const pinsCopied = imported.reduce((n, i) => n + i.pins, 0);
-    pushAudit(
-      set, 'floor_plan_uploaded', 'floor_plan', targetTowerId, target?.name ?? 'Tower', target?.projectId ?? '',
-      `Imported ${imported.length} floor plans and ${pinsCopied} capture points from ${source?.name ?? 'another tower'} into ${target?.name ?? 'this tower'}`,
-    );
-    return { imported, skipped, floorsCreated, pinsCopied };
-  },
-
-  async bulkCopyPinsToFloors({ sourceFloorId, sourceFloorPlanId, targetFloorIds, replaceExisting, onProgress }) {
-    const { workflowApiService } = await import('@/services/workflowApiService');
-    const filledBefore = new Set(targetFloorIds.filter(id => get().capturePins.some(p => p.floorId === id)));
-    const copied: { floor: string; pins: number; replaced: number; keptWithPhotos: number }[] = [];
-    const skipped: { floor: string; reason: string }[] = [];
-    let done = 0;
-    let failure: unknown = null;
-    for (let i = 0; i < targetFloorIds.length; i += PIN_COPY_BATCH) {
-      const batch = targetFloorIds.slice(i, i + PIN_COPY_BATCH);
-      try {
-        const { value: res, attempts } = await withRetry(
-          () => workflowApiService.bulkCopyPins({ sourceFloorId, sourceFloorPlanId, targetFloorIds: batch, replaceExisting }),
-        );
-        // Show the result here at once. A replaced floor first drops its empty layout points (and tombstones them so
-        // a later sync cannot bring them back); points that hold photos are never touched.
-        const replacedFloors = new Set(res.copied.filter(c => (c.replaced ?? 0) > 0).map(c => c.floorId));
-        if (replacedFloors.size) {
-          const drop = get().capturePins
-            .filter(p => replacedFloors.has(p.floorId) && (p.captureIds?.length ?? 0) === 0 && (p.isPredefined || (p.flatName && p.roomName)))
-            .map(p => p.id);
-          if (drop.length) addTombstones(...drop);
-        }
-        set(st => {
-          const dropped = new Set(
-            replacedFloors.size
-              ? st.capturePins
-                .filter(p => replacedFloors.has(p.floorId) && (p.captureIds?.length ?? 0) === 0 && (p.isPredefined || (p.flatName && p.roomName)))
-                .map(p => p.id)
-              : [],
-          );
-          const have = new Set(st.capturePins.filter(p => !dropped.has(p.id)).map(p => p.id));
-          const planByFloor = new Map(res.copied.map(c => [c.floorId, c.floorPlanId]));
-          return {
-            capturePins: [
-              ...st.capturePins.filter(p => !dropped.has(p.id)),
-              ...(res.pins ?? []).filter(p => !have.has(p.id)).map((p, index) => ({
-                ...p,
-                floorPlanId: p.floorPlanId || planByFloor.get(p.floorId) || '',
-                captureIds: p.captureIds ?? [],
-                sequenceNumber: p.sequenceNumber ?? index + 1,
-                label: p.label || p.roomName,
-                isPredefined: true as const,
-                source: (p.source as WfCapturePin['source']) || 'copied',
-                createdBy: p.createdBy ?? 'You',
-                createdAt: typeof p.createdAt === 'string' ? p.createdAt : 'Just now',
-              })),
-            ],
-          };
-        });
-        copied.push(...res.copied.map(c => ({ floor: c.floor, pins: c.pins, replaced: c.replaced ?? 0, keptWithPhotos: c.keptWithPhotos ?? 0 })));
-        for (const sk of res.skipped) {
-          if (attempts > 1 && /already has capture points/.test(sk.reason) && !filledBefore.has(sk.floorId)) copied.push({ floor: sk.floor, pins: 0, replaced: 0, keptWithPhotos: 0 });
-          else skipped.push({ floor: sk.floor, reason: sk.reason });
-        }
-      } catch (err) {
-        failure = err;
-        break;
-      }
-      done += batch.length;
-      onProgress?.(done, targetFloorIds.length);
-    }
-    await get().resyncFromServer(get().towers.find(t => t.id === get().floors.find(f => f.id === sourceFloorId)?.towerId)?.projectId);
-    if (failure) {
-      const e = failure as { message?: string };
-      throw new Error(
-        `Copying was interrupted after ${done} of ${targetFloorIds.length} floors (${e.message || 'connection problem'}). `
-        + 'Nothing was lost; run it again and it continues with the floors still empty.',
-      );
-    }
-    const pinsCopied = copied.reduce((n, c) => n + c.pins, 0);
-    const src = get().floors.find(f => f.id === sourceFloorId);
-    const tower = get().towers.find(t => t.id === src?.towerId);
-    pushAudit(
-      set, 'floor_plan_uploaded', 'floor_plan', sourceFloorId, src?.label ?? 'Floor', tower?.projectId ?? '',
-      `Copied capture points from ${src?.label ?? 'a floor'} to ${copied.length} other floor${copied.length === 1 ? '' : 's'}`,
-    );
-    return { copied, skipped, pinsCopied };
   },
 
   setFloorPlanPinsVisible(floorPlanId, visible) {

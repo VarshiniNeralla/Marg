@@ -1,3 +1,4 @@
+import { useStickyPage, useStickyState } from '@/hooks/useStickyPage';
 import React, { useState } from 'react';
 import { Alert, Box, Button, Chip, CircularProgress, MenuItem, Pagination, Select, Typography } from '@mui/material';
 import { CheckCircleRounded, OpenInNewRounded, RateReviewRounded, RadioButtonUncheckedRounded } from '@mui/icons-material';
@@ -73,8 +74,8 @@ function RemarkRow({ note }: { note: ReviewRemark }) {
  * Read-only. Opening a remark goes to the tour on that exact photo; nothing here changes a tour or a photo.
  */
 export default function ReviewRemarksPage() {
-  const [status, setStatus] = useState<RemarkStatus>('open');
-  const [page, setPage] = useState(1);
+  const [status, setStatus] = useStickyState<RemarkStatus>('remarks-status', 'open');
+  const [page, setPage] = useStickyPage('remarks', status);
   const { data, isLoading, isError, isFetching } = useQuery({
     queryKey: ['review-remarks', status, page],
     queryFn: () => reviewNoteService.listRemarks({ status, page, pageSize: REMARKS_PAGE_SIZE }),
@@ -105,7 +106,7 @@ export default function ReviewRemarksPage() {
         <Typography component="label" id="remarks-show" sx={{ fontSize: '0.8125rem', color: P.muted }}>Show</Typography>
         <Select
           size="small" value={status} labelId="remarks-show" inputProps={{ 'aria-label': 'Show' }}
-          onChange={e => { setStatus(e.target.value as RemarkStatus); setPage(1); }}
+          onChange={e => { setStatus(e.target.value as RemarkStatus); }}
           sx={{ minWidth: 190, borderRadius: '10px', fontSize: '0.875rem' }}
         >
           {STATUS_OPTIONS.map(o => (

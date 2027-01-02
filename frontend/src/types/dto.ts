@@ -511,7 +511,9 @@ export type NotifTypeDTO =
   | 'review_approved'
   | 'review_rejected'
   | 'progress_analysis_complete'
-  | 'progress_analysis_failed';
+  | 'progress_analysis_failed'
+  | 'tower_import_complete'
+  | 'tower_import_failed';
 
 export interface NotificationResponse {
   id: string;

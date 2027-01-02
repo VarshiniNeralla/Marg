@@ -1,3 +1,4 @@
+import { useStickyPage, useStickyState } from '@/hooks/useStickyPage';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Box, Chip, CircularProgress, Pagination, Typography } from '@mui/material';
 import { ArrowBackRounded } from '@mui/icons-material';
@@ -62,9 +63,10 @@ export default function EvidenceImagesPage() {
   const [failed, setFailed] = useState(false);
   const [snapshot, setSnapshot] = useState<FloorProgressSnapshot | null>(null);
   const [sources, setSources] = useState<Record<string, SourceState>>({});
-  const [flatFilter, setFlatFilter] = useState(ALL);
-  const [roomFilter, setRoomFilter] = useState(ALL);
-  const [page, setPage] = useState(1);
+  const listId = [floorId, activityId, flat, room].join('|');
+  const [flatFilter, setFlatFilter] = useStickyState<string>(`evidence-flat:${listId}`, ALL);
+  const [roomFilter, setRoomFilter] = useStickyState<string>(`evidence-room:${listId}`, ALL);
+  const [page, setPage] = useStickyPage(`evidence:${listId}`, [flatFilter, roomFilter]);
 
   useEffect(() => {
     if (!floorId) return;
@@ -109,8 +111,8 @@ export default function EvidenceImagesPage() {
   const paged = useMemo(() => pageSlice(visible, page, PAGE_SIZE), [visible, page]);
   const pageIds = useMemo(() => paged.rows.map(i => i.captureId), [paged]);
 
-  const chooseFlat = (key: string) => { setFlatFilter(key); setRoomFilter(ALL); setPage(1); };
-  const chooseRoom = (key: string) => { setRoomFilter(key); setPage(1); };
+  const chooseFlat = (key: string) => { setFlatFilter(key); setRoomFilter(ALL); };
+  const chooseRoom = (key: string) => { setRoomFilter(key); };
 
   // Fetch the capture records of the page being shown, a few at a time; cards fill in as they arrive.
   useEffect(() => {

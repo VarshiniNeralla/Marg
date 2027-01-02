@@ -106,6 +106,17 @@ async def lifespan(app: FastAPI):
     except Exception as exc:
         logger.error(f"Progress analysis recovery failed at startup (continuing): {exc}")
 
+    # Tower copies also run inside this process: continue the ones a restart interrupted.
+    try:
+        from app.services.tower_import_service import TowerImportService
+
+        async def _recover_tower_imports(db):
+            await TowerImportService(db).recover_orphaned_jobs()
+
+        await _for_each_database(_recover_tower_imports, "Tower copy recovery")
+    except Exception as exc:
+        logger.error(f"Tower copy recovery failed at startup (continuing): {exc}")
+
     # Recycle bin: permanently delete whatever has sat in the bin for more than RETENTION_DAYS. Runs shortly after
     # start and then every few hours; a failure only logs, and the next round tries again.
     async def _purge_loop() -> None:

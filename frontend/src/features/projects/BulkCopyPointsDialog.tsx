@@ -1,15 +1,16 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Box, Button, Dialog, DialogActions, DialogContent, LinearProgress, MenuItem, TextField, Typography,
+  Alert, Button, CircularProgress, Dialog, DialogActions, DialogContent, MenuItem, TextField, Typography,
 } from '@mui/material';
 import { PinDropRounded } from '@mui/icons-material';
 import { colors } from '@theme/tokens';
 import { useWorkflowStore } from '@store/workflowStore';
+import { isTowerImportActive, useTowerImportStore } from '@store/towerImports';
+import { TowerImportStatus } from './ImportTowerDialog';
 import {
   ConfirmReplaceDialog, DialogHeader, FloorPickerGrid, ModeSwitch, PickerToolbar, QuickButton, primaryButtonSx, type PickerRow,
 } from './bulkToolsUi';
 
-type Result = Awaited<ReturnType<ReturnType<typeof useWorkflowStore.getState>['bulkCopyPinsToFloors']>>;
 type Mode = 'import' | 'replace';
 
 /**
@@ -17,6 +18,7 @@ type Mode = 'import' | 'replace';
  *  - Import Points: only floors with no points yet are filled; floors that have points cannot be picked.
  *  - Replace Existing Points: floors that already have points can be picked too, after an explicit confirmation.
  *    Points that already hold photos are never removed, and the old layout is saved on the server first.
+ * The copy is a job on the server; this window starts it and shows its real progress.
  */
 export default function BulkCopyPointsDialog({ open, onClose, towerId }: {
   open: boolean; onClose: () => void; towerId: string;
@@ -24,16 +26,21 @@ export default function BulkCopyPointsDialog({ open, onClose, towerId }: {
   const floors = useWorkflowStore(s => s.floors);
   const floorPlans = useWorkflowStore(s => s.floorPlans);
   const capturePins = useWorkflowStore(s => s.capturePins);
-  const bulkCopy = useWorkflowStore(s => s.bulkCopyPinsToFloors);
+  const { jobs, offline, startPoints, markSeen } = useTowerImportStore();
 
   const [mode, setMode] = useState<Mode>('import');
   const [sourceId, setSourceId] = useState('');
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [error, setError] = useState('');
-  const [result, setResult] = useState<Result | null>(null);
+  const [startedId, setStartedId] = useState('');
+
+  // The copy started here, or one that is already running in this tower; followed until its result has been shown.
+  const runningHere = jobs.find(j => j.kind === 'points' && j.targetTowerId === towerId && isTowerImportActive(j));
+  const job = jobs.find(j => j.jobId === startedId) ?? runningHere;
+  const followId = open && !startedId ? runningHere?.jobId : undefined;
+  useEffect(() => { if (followId) setStartedId(followId); }, [followId]);
 
   const all = useMemo(() => floors
     .filter(f => f.towerId === towerId)
@@ -41,7 +48,9 @@ export default function BulkCopyPointsDialog({ open, onClose, towerId }: {
     .map(f => {
       const plan = floorPlans.filter(fp => fp.floorId === f.id).slice(-1)[0];
       const own = capturePins.filter(p => p.floorId === f.id);
-      return { floor: f, plan, pointCount: own.length, labelled: own.filter(p => p.flatName && p.roomName).length };
+      // A copy that gave up in the middle of this floor: the next copy clears that attempt and fills the floor.
+      const unfinished = !!(plan as { pointsCopyJobId?: string } | undefined)?.pointsCopyJobId;
+      return { floor: f, plan, pointCount: unfinished ? 0 : own.length, labelled: own.filter(p => p.flatName && p.roomName).length };
     }), [floors, floorPlans, capturePins, towerId]);
 
   const sources = all.filter(r => r.labelled > 0);
@@ -67,8 +76,13 @@ export default function BulkCopyPointsDialog({ open, onClose, towerId }: {
 
   function close() {
     if (busy) return;
-    setMode('import'); setSourceId(''); setPicked(new Set()); setError(''); setResult(null); setProgress(null); setConfirmOpen(false);
+    if (job && !isTowerImportActive(job)) markSeen(job.jobId);
     onClose();
+  }
+
+  /** After the window has faded out, so that it does not flash the empty form on its way. */
+  function reset() {
+    setMode('import'); setSourceId(''); setPicked(new Set()); setError(''); setStartedId(''); setConfirmOpen(false);
   }
 
   function changeMode(next: Mode) {
@@ -86,57 +100,35 @@ export default function BulkCopyPointsDialog({ open, onClose, towerId }: {
   async function run() {
     if (!source || chosen.length === 0) return;
     setConfirmOpen(false);
-    setBusy(true); setError(''); setProgress(null);
+    setBusy(true); setError('');
     try {
-      setResult(await bulkCopy({
+      setStartedId((await startPoints({
+        towerId,
         sourceFloorId: source.floor.id,
         sourceFloorPlanId: source.plan?.id,
         targetFloorIds: chosen.map(r => r.id),
         replaceExisting: mode === 'replace',
-        onProgress: (done, total) => setProgress({ done, total }),
-      }));
+      })).jobId);
     } catch (err) {
-      setError((err as { message?: string }).message || 'Copying failed. Nothing was changed.');
-      setPicked(new Set());
+      const e = err as { response?: { data?: { message?: string } }; message?: string };
+      setError(e.response?.data?.message || e.message || 'The copy could not be started. Nothing was changed.');
     } finally {
       setBusy(false);
     }
   }
 
-  const replacedFloors = result ? result.copied.filter(c => c.replaced > 0).length : 0;
-  const keptPhotos = result ? result.copied.reduce((n, c) => n + c.keptWithPhotos, 0) : 0;
-  const actionLabel = busy ? 'Copying…'
+  const running = !!job && isTowerImportActive(job);
+  const actionLabel = busy ? 'Starting…'
     : chosen.length === 0 ? 'Choose floors'
       : mode === 'replace' && chosenExisting.length > 0 ? `Replace on ${chosen.length} floor${chosen.length === 1 ? '' : 's'}`
         : `Import to ${chosen.length} floor${chosen.length === 1 ? '' : 's'}`;
 
   return (
-    <Dialog open={open} onClose={close} fullWidth maxWidth="sm" slotProps={{ paper: { sx: { borderRadius: '18px', m: { xs: 2, sm: 4 } } } }}>
+    <Dialog open={open} onClose={close} fullWidth maxWidth="sm" slotProps={{ transition: { onExited: reset }, paper: { sx: { borderRadius: '18px', m: { xs: 2, sm: 4 } } } }}>
       <DialogHeader icon={<PinDropRounded />} title="Copy Capture Points" subtitle="Reuse one floor's points on other floors of this tower." />
       <DialogContent sx={{ pt: '4px !important' }}>
-        {result ? (
-          <Box data-testid="bulk-points-result">
-            <Alert severity={result.copied.length ? 'success' : 'info'} sx={{ mb: 1.5, borderRadius: '10px' }}>
-              {result.copied.length
-                ? `Done: points added to ${result.copied.length} floor${result.copied.length === 1 ? '' : 's'}${replacedFloors ? `, ${replacedFloors} of them replaced` : ''}.`
-                : 'Nothing was copied.'}
-            </Alert>
-            {keptPhotos > 0 && (
-              <Typography sx={{ fontSize: '0.8125rem', color: colors.textMuted, mb: 1 }}>
-                {keptPhotos} point{keptPhotos === 1 ? '' : 's'} that already had photos were kept as they were.
-              </Typography>
-            )}
-            {replacedFloors > 0 && (
-              <Typography sx={{ fontSize: '0.8125rem', color: colors.textMuted, mb: 1 }}>
-                The previous points of replaced floors were saved first, so they can be restored.
-              </Typography>
-            )}
-            {result.skipped.length > 0 && (
-              <Typography sx={{ fontSize: '0.8125rem', color: colors.textMuted }}>
-                Left as they were: {result.skipped.map(s => `${s.floor} (${s.reason})`).join(', ')}.
-              </Typography>
-            )}
-          </Box>
+        {job ? (
+          <TowerImportStatus job={job} offline={offline} />
         ) : sources.length === 0 ? (
           <Typography sx={{ fontSize: '0.875rem', color: colors.textMuted }}>
             No floor in this tower has capture points yet. Annotate one floor first, then copy its points to the others.
@@ -180,24 +172,20 @@ export default function BulkCopyPointsDialog({ open, onClose, towerId }: {
               </>
             )}
 
-            {busy && (
-              <Box sx={{ mt: 1.5 }}>
-                <LinearProgress variant={progress ? 'determinate' : 'indeterminate'} value={progress ? (progress.done / Math.max(progress.total, 1)) * 100 : 0} sx={{ borderRadius: '99px', height: 6 }} />
-                <Typography sx={{ fontSize: '0.75rem', color: colors.textMuted, mt: 0.5 }}>
-                  {progress ? `Done ${progress.done} of ${progress.total} floors. Keep this window open.` : 'Starting…'}
-                </Typography>
-              </Box>
-            )}
             {error && <Alert severity="error" sx={{ mt: 1.5, borderRadius: '10px' }}>{error}</Alert>}
           </>
         )}
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2.5, gap: 1 }}>
-        <Button onClick={close} disabled={busy} sx={{ borderRadius: '10px', textTransform: 'none', fontWeight: 600, color: colors.textMuted }}>
-          {result ? 'Close' : 'Cancel'}
-        </Button>
-        {!result && sources.length > 0 && (
-          <Button onClick={start} variant="contained" disabled={!source || chosen.length === 0 || busy} data-testid="bulk-points-run" sx={primaryButtonSx}>
+        {running ? (
+          <Button onClick={close} variant="contained" data-testid="bulk-points-background" sx={primaryButtonSx}>Run in background</Button>
+        ) : (
+          <Button onClick={close} disabled={busy} sx={{ borderRadius: '10px', textTransform: 'none', fontWeight: 600, color: colors.textMuted }}>
+            {job ? 'Close' : 'Cancel'}
+          </Button>
+        )}
+        {!job && sources.length > 0 && (
+          <Button onClick={start} variant="contained" disabled={!source || chosen.length === 0 || busy} data-testid="bulk-points-run" startIcon={busy ? <CircularProgress size={14} color="inherit" /> : undefined} sx={primaryButtonSx}>
             {actionLabel}
           </Button>
         )}

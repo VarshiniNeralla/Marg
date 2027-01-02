@@ -26,6 +26,7 @@ import UploadNowPanel from '@shared/components/UploadNow/UploadNowPanel';
 import UploadCompletionNotice from '@shared/components/UploadNow/UploadCompletionNotice';
 import BackgroundAnalysisWatcher from '@shared/components/BackgroundAnalysis/BackgroundAnalysisWatcher';
 import BackgroundAnalysisIndicator from '@shared/components/BackgroundAnalysis/BackgroundAnalysisIndicator';
+import TowerImportIndicator from '@shared/components/BackgroundAnalysis/TowerImportIndicator';
 import { pendingFileUploadCount } from '@store/fileUploadQueue';
 import { pendingWriteCount, failedWriteCount } from '@store/writeQueue';
 import NotificationCenter from '@/shared/components/NotificationCenter/NotificationCenter';
@@ -522,6 +523,7 @@ export default function DashboardLayout() {
       <UploadCompletionNotice />
       <BackgroundAnalysisWatcher />
       <BackgroundAnalysisIndicator />
+      <TowerImportIndicator />
 
       {/* Account menu */}
       <Menu

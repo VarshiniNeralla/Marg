@@ -1,3 +1,4 @@
+import { useStickyPage } from '@/hooks/useStickyPage';
 import React, { useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { Box, Typography, Grid, Chip, Pagination, Dialog, DialogTitle, DialogContent, DialogActions, Button, IconButton, Tooltip } from '@mui/material';
@@ -26,7 +27,7 @@ export default function ProjectDetailPage() {
   const capturePins = useWorkflowStore(s => s.capturePins);
   const { user: currentUser } = useAuthStore();
   const hasAdminRole = isAdmin(currentUser);
-  const [towerPage, setTowerPage] = useState(1);
+  const [towerPage, setTowerPage] = useStickyPage(`project-towers:${projectId}`);
   const [areasOpen, setAreasOpen] = useState(false);
   const [removeAreaId, setRemoveAreaId] = useState<string | null>(null);
   const deleteTower = useWorkflowStore(s => s.deleteTower);

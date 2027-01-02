@@ -46,10 +46,23 @@ describe('removing all floor plans of a tower', () => {
     expect(vi.mocked(enqueueWrite).mock.calls.filter(c => c[0].startsWith('delete'))).toEqual([]);
   });
 
+  it('reports the result without waiting for the whole project to be read again', async () => {
+    useWorkflowStore.setState({ resyncFromServer: vi.fn(() => new Promise<void>(() => undefined)) } as never);
+    api.mockResolvedValue({ removedPlanIds: ['fp1'], keptPlanIds: [], removedPinIds: ['p1'] });
+    expect(await run(['fp1'])).toEqual({ removed: 1, kept: [] });
+    expect(state().resyncFromServer).toHaveBeenCalledWith('p');
+  });
+
   it('changes nothing here when the server refuses', async () => {
     api.mockRejectedValue({ status: 422, message: 'no' });
     await expect(run(['fp1'])).rejects.toThrow('Stopped after removing 0 of 1');
     expect(state().floorPlans).toHaveLength(3);
+  });
+
+  it('drops replaced points, but never one that has a photo here', () => {
+    useWorkflowStore.setState(s => ({ capturePins: s.capturePins.map(p => (p.id === 'p2' ? { ...p, captureIds: ['photo'] } : p)) }));
+    state().dropReplacedPins(['p1', 'p2']);
+    expect(state().capturePins.map(p => p.id).sort()).toEqual(['p2', 'p9']);
   });
 
   it('is refused for a field engineer', async () => {

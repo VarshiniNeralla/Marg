@@ -1,17 +1,83 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, LinearProgress, MenuItem, TextField, Typography,
 } from '@mui/material';
+import { ContentCopyRounded } from '@mui/icons-material';
 import { colors } from '@theme/tokens';
 import { useWorkflowStore } from '@store/workflowStore';
-import { ContentCopyRounded } from '@mui/icons-material';
+import { copyTitle, isTowerImportActive, towerImportPct, towerImportProgress, useTowerImportStore } from '@store/towerImports';
+import type { TowerImportJob } from '@/services/workflowApiService';
 import { DialogHeader, primaryButtonSx } from './bulkToolsUi';
 
-type Result = Awaited<ReturnType<ReturnType<typeof useWorkflowStore.getState>['importTowerLayout']>>;
+const count = (n: number, one: string) => `${n.toLocaleString('en-IN')} ${one}${n === 1 ? '' : 's'}`;
+
+/** What a running or finished copy did, as the server reports it. */
+export function TowerImportStatus({ job, offline }: { job: TowerImportJob; offline: boolean }) {
+  const points = job.kind === 'points';
+  if (isTowerImportActive(job)) {
+    return (
+      <Box data-testid="import-tower-progress">
+        <Typography sx={{ fontSize: '0.875rem', fontWeight: 600, color: colors.textStrong, mb: 1 }}>
+          {copyTitle(job)}
+        </Typography>
+        <LinearProgress variant="determinate" value={towerImportPct(job)} sx={{ borderRadius: '99px', height: 8 }} />
+        <Typography sx={{ fontSize: '0.8125rem', color: colors.textStrong, mt: 0.75 }}>
+          {towerImportProgress(job)}{job.currentFloor ? ` · now ${job.currentFloor}` : ''}
+        </Typography>
+        <Typography sx={{ fontSize: '0.8125rem', color: colors.textMuted, mt: 1.5, lineHeight: 1.5 }}>
+          {offline
+            ? 'There is no connection right now, so this number may be out of date. The copy continues on the server.'
+            : 'This runs on the server. You can close this window, work on something else or sign out; it will carry on.'}
+        </Typography>
+      </Box>
+    );
+  }
+  return (
+    <Box data-testid="import-tower-result">
+      <Alert severity={job.state === 'failed' ? 'error' : job.state === 'partial' ? 'warning' : job.floorsCopied ? 'success' : 'info'}>
+        {job.floorsCopied
+          ? points ? `Copied ${count(job.pinsCopied, 'point')} from ${job.sourceFloor} to ${count(job.floorsCopied, 'floor')}${job.floorsReplaced ? `, ${job.floorsReplaced} of them replaced` : ''}.`
+            : `Copied ${count(job.floorsCopied, 'floor plan')} and ${count(job.pinsCopied, 'capture point')} from ${job.sourceTowerName}.`
+          : job.error || 'Nothing was copied.'}
+        {job.floorsCopied > 0 && job.error ? ` ${job.error}` : ''}
+      </Alert>
+      {job.failed.length > 0 && (
+        <Typography sx={{ fontSize: '0.8125rem', color: colors.danger, mt: 1 }}>
+          Not finished: {job.failed.map(f => f.floor).join(', ')}. {points ? 'Copy to them' : `Import from ${job.sourceTowerName}`} again to complete them.
+        </Typography>
+      )}
+      {job.pinsKept > 0 && (
+        <Typography sx={{ fontSize: '0.8125rem', color: colors.textMuted, mt: 1 }}>
+          {count(job.pinsKept, 'point')} with photos {job.pinsKept === 1 ? 'was' : 'were'} kept.
+        </Typography>
+      )}
+      {job.floorsReplaced > 0 && (
+        <Typography sx={{ fontSize: '0.8125rem', color: colors.textMuted, mt: 1 }}>
+          The old points of replaced floors were saved first, so they can be restored.
+        </Typography>
+      )}
+      {job.changed.length > 0 && (
+        <Typography sx={{ fontSize: '0.8125rem', color: colors.danger, mt: 1 }}>
+          Please check: {job.changed.map(f => `${f.floor} (${f.reason})`).join(', ')}.
+        </Typography>
+      )}
+      {job.pinsLeftOut > 0 && (
+        <Typography sx={{ fontSize: '0.8125rem', color: colors.textMuted, mt: 1 }}>
+          {count(job.pinsLeftOut, 'point')} without a flat or room name {job.pinsLeftOut === 1 ? 'was' : 'were'} not copied.
+        </Typography>
+      )}
+      {job.skipped.length > 0 && (
+        <Typography sx={{ fontSize: '0.8125rem', color: colors.textMuted, mt: 1 }}>
+          Left as they were: {job.skipped.map(s => `${s.floor} (${s.reason})`).join(', ')}.
+        </Typography>
+      )}
+    </Box>
+  );
+}
 
 /**
- * "Import Plans and Points from Other Towers of the Project": copies every floor plan and labelled capture point of a
- * sibling tower into this one, floor by floor. Floors here that already have a plan or points are never changed.
+ * "Import from Tower": copies every floor plan and labelled capture point of a sibling tower into this one, matched by
+ * floor number. The copy is a job on the server; this window starts it and shows its real progress.
  */
 export default function ImportTowerDialog({ open, onClose, projectId, towerId }: {
   open: boolean; onClose: () => void; projectId: string; towerId: string;
@@ -20,83 +86,92 @@ export default function ImportTowerDialog({ open, onClose, projectId, towerId }:
   const floors = useWorkflowStore(s => s.floors);
   const floorPlans = useWorkflowStore(s => s.floorPlans);
   const capturePins = useWorkflowStore(s => s.capturePins);
-  const importTowerLayout = useWorkflowStore(s => s.importTowerLayout);
+  const { jobs, offline, start, markSeen } = useTowerImportStore();
 
   const [sourceId, setSourceId] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [error, setError] = useState('');
-  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
-  const [result, setResult] = useState<Result | null>(null);
+  const [startedId, setStartedId] = useState('');
+
+  // The copy started from this window, or one that is already running into this tower (also from another computer).
+  const runningHere = jobs.find(j => j.kind !== 'points' && j.targetTowerId === towerId && isTowerImportActive(j));
+  const job = jobs.find(j => j.jobId === startedId) ?? runningHere;
+  // Keep following it, so that this window shows the result when it ends and not an empty form.
+  const followId = open && !startedId ? runningHere?.jobId : undefined;
+  useEffect(() => { if (followId) setStartedId(followId); }, [followId]);
 
   /** Other towers of this project, with what each one could give. */
-  const sources = useMemo(() => towers
-    .filter(t => t.projectId === projectId && t.id !== towerId)
-    .map(t => {
-      const tFloors = floors.filter(f => f.towerId === t.id);
-      const withPlan = tFloors.filter(f => floorPlans.some(fp => fp.floorId === f.id));
-      const planIds = new Set(floorPlans.filter(fp => tFloors.some(f => f.id === fp.floorId)).map(fp => fp.id));
-      const points = capturePins.filter(p => planIds.has(p.floorPlanId) && p.flatName && p.roomName).length;
-      return { tower: t, plans: withPlan.length, points };
-    })
-    .filter(s => s.plans > 0), [towers, floors, floorPlans, capturePins, projectId, towerId]);
+  const sources = useMemo(() => {
+    if (!open) return [];
+    const towerOfFloor = new Map(floors.map(f => [f.id, f.towerId]));
+    const towerOfPlan = new Map<string, string>();
+    const planFloors = new Map<string, Set<string>>();
+    for (const fp of floorPlans) {
+      const t = towerOfFloor.get(fp.floorId);
+      if (!t) continue;
+      towerOfPlan.set(fp.id, t);
+      planFloors.set(t, (planFloors.get(t) ?? new Set()).add(fp.floorId));
+    }
+    const points = new Map<string, number>();
+    for (const p of capturePins) {
+      const t = towerOfPlan.get(p.floorPlanId);
+      if (t && p.flatName && p.roomName) points.set(t, (points.get(t) ?? 0) + 1);
+    }
+    return towers
+      .filter(t => t.projectId === projectId && t.id !== towerId && planFloors.has(t.id))
+      .map(t => ({ tower: t, plans: planFloors.get(t.id)?.size ?? 0, points: points.get(t.id) ?? 0 }));
+  }, [open, towers, floors, floorPlans, capturePins, projectId, towerId]);
 
   const chosen = sources.find(s => s.tower.id === sourceId);
   const preview = useMemo(() => {
     if (!chosen) return null;
-    const mine = floors.filter(f => f.towerId === towerId);
+    const plansOn = new Map<string, typeof floorPlans>();
+    for (const fp of floorPlans) plansOn.set(fp.floorId, [...(plansOn.get(fp.floorId) ?? []), fp]);
+    const withPoints = new Set(capturePins.map(p => p.floorId));
+    const mine = new Map(floors.filter(f => f.towerId === towerId).map(f => [f.number, f.id]));
     let willCopy = 0;
     let willSkip = 0;
-    for (const f of floors.filter(x => x.towerId === chosen.tower.id)) {
-      if (!floorPlans.some(fp => fp.floorId === f.id)) continue;
-      const own = mine.find(m => m.number === f.number);
-      const occupied = own && (floorPlans.some(fp => fp.floorId === own.id) || capturePins.some(p => p.floorId === own.id));
-      if (occupied) willSkip += 1; else willCopy += 1;
+    for (const f of floors) {
+      if (f.towerId !== chosen.tower.id || !plansOn.has(f.id)) continue;
+      const own = mine.get(f.number);
+      const plans = own ? plansOn.get(own) ?? [] : [];
+      // A floor whose copy was interrupted is completed, not skipped.
+      const unfinished = plans.length === 1 && (plans[0] as { importState?: string }).importState === 'copying';
+      if (own && !unfinished && (plans.length > 0 || withPoints.has(own))) willSkip += 1; else willCopy += 1;
     }
     return { willCopy, willSkip };
   }, [chosen, floors, floorPlans, capturePins, towerId]);
 
   function close() {
-    if (busy) return;
-    setSourceId(''); setError(''); setResult(null);
+    if (starting) return;
+    if (job && !isTowerImportActive(job)) markSeen(job.jobId);
     onClose();
+  }
+
+  /** After the window has faded out, so that it does not flash the empty form on its way. */
+  function reset() {
+    setSourceId(''); setError(''); setStartedId('');
   }
 
   async function run() {
     if (!sourceId) return;
-    setBusy(true); setError('');
+    setStarting(true); setError('');
     try {
-      setResult(await importTowerLayout({ targetTowerId: towerId, sourceTowerId: sourceId }));
+      setStartedId((await start({ sourceTowerId: sourceId, targetTowerId: towerId })).jobId);
     } catch (err) {
-      const msg = (err as { response?: { data?: { message?: string; detail?: string } }; message?: string });
-      setError(msg.response?.data?.message || msg.response?.data?.detail || msg.message || 'Import failed. Nothing in this tower was changed.');
+      const e = err as { response?: { data?: { message?: string } }; message?: string };
+      setError(e.response?.data?.message || e.message || 'The copy could not be started. Nothing was changed.');
     } finally {
-      setBusy(false);
+      setStarting(false);
     }
   }
 
+  const running = !!job && isTowerImportActive(job);
   return (
-    <Dialog open={open} onClose={close} fullWidth maxWidth="xs" slotProps={{ paper: { sx: { borderRadius: '18px', m: { xs: 2, sm: 4 } } } }}>
+    <Dialog open={open} onClose={close} fullWidth maxWidth="xs" slotProps={{ transition: { onExited: reset }, paper: { sx: { borderRadius: '18px', m: { xs: 2, sm: 4 } } } }}>
       <DialogHeader icon={<ContentCopyRounded />} title="Import from Tower" subtitle="Copy plans and capture points from another tower of this project." />
       <DialogContent sx={{ pt: '8px !important' }}>
-        {result ? (
-          <Box data-testid="import-tower-result">
-            <Alert severity={result.imported.length ? 'success' : 'info'} sx={{ mb: 1.5 }}>
-              {result.imported.length
-                ? `Imported ${result.imported.length} floor plan${result.imported.length === 1 ? '' : 's'} and ${result.pinsCopied} capture point${result.pinsCopied === 1 ? '' : 's'}${result.floorsCreated ? `, and added ${result.floorsCreated} missing floor${result.floorsCreated === 1 ? '' : 's'}` : ''}.`
-                : 'Nothing new to import: every floor here already has its plan or points.'}
-            </Alert>
-            {result.skipped.length > 0 && (
-              <Typography sx={{ fontSize: '0.8125rem', color: colors.textMuted }}>
-                Left as they were: {result.skipped.map(s => `${s.floor} (${s.reason})`).join(', ')}.
-              </Typography>
-            )}
-            {result.imported.some(i => i.note) && (
-              <Typography sx={{ fontSize: '0.8125rem', color: colors.textMuted, mt: 1 }}>
-                Plan copied without points: {result.imported.filter(i => i.note).map(i => i.floor).join(', ')}.
-              </Typography>
-            )}
-          </Box>
-        ) : sources.length === 0 ? (
+        {job ? <TowerImportStatus job={job} offline={offline} /> : sources.length === 0 ? (
           <Typography sx={{ fontSize: '0.875rem', color: colors.textMuted }}>
             No other tower in this project has a floor plan yet. Set up one tower first, then import it here.
           </Typography>
@@ -107,7 +182,7 @@ export default function ImportTowerDialog({ open, onClose, projectId, towerId }:
               in the same walkthrough order. Floors here that already have a plan or capture points are not changed.
             </Typography>
             <TextField
-              select fullWidth label="Import from" value={sourceId} onChange={e => setSourceId(e.target.value)}
+              select fullWidth label="Import from" value={sourceId} onChange={e => setSourceId(e.target.value)} disabled={starting}
               data-testid="import-tower-source" sx={{ '& .MuiOutlinedInput-root': { borderRadius: '10px' } }}
             >
               {sources.map(s => (
@@ -128,29 +203,25 @@ export default function ImportTowerDialog({ open, onClose, projectId, towerId }:
                 close this, use &quot;Remove All Plans&quot; on this page, then import again.
               </Alert>
             )}
-            {busy && (
-              <Box sx={{ mt: 1.5 }}>
-                <LinearProgress variant={progress ? 'determinate' : 'indeterminate'} value={progress ? (progress.done / Math.max(progress.total, 1)) * 100 : 0} sx={{ borderRadius: '99px', height: 6 }} />
-                <Typography data-testid="import-tower-progress" sx={{ fontSize: '0.75rem', color: colors.textMuted, mt: 0.5 }}>
-                  {progress ? `Imported ${progress.done} of ${progress.total} floors. Keep this window open.` : 'Starting…'}
-                </Typography>
-              </Box>
-            )}
             {error && <Alert severity="error" sx={{ mt: 1.5 }}>{error}</Alert>}
           </>
         )}
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 3, gap: 1 }}>
-        <Button onClick={close} disabled={busy} sx={{ borderRadius: '8px', textTransform: 'none', color: colors.textMuted }}>
-          {result ? 'Close' : 'Cancel'}
-        </Button>
-        {!result && sources.length > 0 && (
+        {running ? (
+          <Button onClick={close} variant="contained" data-testid="import-tower-background" sx={primaryButtonSx}>Run in background</Button>
+        ) : (
+          <Button onClick={close} disabled={starting} sx={{ borderRadius: '8px', textTransform: 'none', color: colors.textMuted }}>
+            {job ? 'Close' : 'Cancel'}
+          </Button>
+        )}
+        {!job && sources.length > 0 && (
           <Button
-            onClick={run} variant="contained" disabled={!sourceId || busy || preview?.willCopy === 0} data-testid="import-tower-run"
-            startIcon={busy ? <CircularProgress size={14} color="inherit" /> : undefined}
+            onClick={run} variant="contained" disabled={!sourceId || starting || preview?.willCopy === 0} data-testid="import-tower-run"
+            startIcon={starting ? <CircularProgress size={14} color="inherit" /> : undefined}
             sx={primaryButtonSx}
           >
-            {busy ? 'Importing…' : 'Import All'}
+            Import All
           </Button>
         )}
       </DialogActions>

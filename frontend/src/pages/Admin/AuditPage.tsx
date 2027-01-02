@@ -1,3 +1,4 @@
+import { useStickyPage, useStickyState } from '@/hooks/useStickyPage';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Box, Typography, Pagination } from '@mui/material';
@@ -213,9 +214,9 @@ function ActivityRow({ log, last }: { log: ProgressAnalysisAuditEntry; last: boo
 }
 
 export default function AuditPage() {
-  const [usagePage, setUsagePage] = useState(1);
-  const [activityPage, setActivityPage] = useState(1);
-  const [activeTab, setActiveTab] = useState<AuditTab>('usage');
+  const [usagePage, setUsagePage] = useStickyPage('audit-usage');
+  const [activityPage, setActivityPage] = useStickyPage('audit-activity');
+  const [activeTab, setActiveTab] = useStickyState<AuditTab>('audit-tab', 'usage');
   const [items, setItems] = useState<ProgressAnalysisAuditEntry[]>([]);
   const [total, setTotal] = useState(0);
   const [summary, setSummary] = useState<ProgressAnalysisAuditSummary>({
@@ -250,10 +251,10 @@ export default function AuditPage() {
   const activityPageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   useEffect(() => {
-    if (activityPage > activityPageCount) {
-      setActivityPage(activityPageCount);
-    }
-  }, [activityPage, activityPageCount]);
+    if (total === 0) return;   // not loaded yet: keep the remembered page
+    if (activityPage > activityPageCount) setActivityPage(activityPageCount);
+    if (usagePage > usagePageCount) setUsagePage(usagePageCount);
+  }, [total, activityPage, activityPageCount, setActivityPage, usagePage, usagePageCount, setUsagePage]);
 
   return (
     <Box sx={{ maxWidth: 960, mx: 'auto', pb: 6, width: '100%', minWidth: 0, overflow: 'hidden' }}>

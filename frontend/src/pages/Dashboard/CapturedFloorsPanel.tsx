@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useStickyPage, useStickyState } from '@/hooks/useStickyPage';
+import React, { useMemo } from 'react';
 import {
   Box, Chip, MenuItem, Pagination, Select, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography,
 } from '@mui/material';
@@ -39,9 +40,11 @@ export default function CapturedFloorsPanel({ captures, rows: given, loading, ti
     return [...byId.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
   }, [rows]);
   const showProject = projects.length > 1;
-  const [project, setProject] = useState('all');
-  const [tower, setTower] = useState('all');
-  const [page, setPage] = useState(1);
+  const [wantedProject, setProject] = useStickyState('captured-project', 'all');
+  const [wantedTower, setTower] = useStickyState('captured-tower', 'all');
+  const [page, setPage] = useStickyPage('captured-floors', [wantedProject, wantedTower]);
+  // A remembered project or tower without captures (not loaded yet, or deleted since) must not leave the list empty.
+  const project = projects.some(p => p.id === wantedProject) ? wantedProject : 'all';
 
   const inProject = useMemo(
     () => (project === 'all' ? rows : rows.filter(r => r.projectId === project)),
@@ -49,6 +52,7 @@ export default function CapturedFloorsPanel({ captures, rows: given, loading, ti
   );
   // Tower names repeat across projects, so the tower list follows the chosen project.
   const towers = useMemo(() => capturedTowerNames(inProject), [inProject]);
+  const tower = towers.includes(wantedTower) ? wantedTower : 'all';
   const shown: CapturedFloorRow[] = useMemo(
     () => (tower === 'all' ? inProject : inProject.filter(r => r.towerName === tower)),
     [inProject, tower],
@@ -57,12 +61,6 @@ export default function CapturedFloorsPanel({ captures, rows: given, loading, ti
   const current = Math.min(page, pages);
   const pageRows = shown.slice((current - 1) * CAPTURED_FLOORS_PAGE_SIZE, current * CAPTURED_FLOORS_PAGE_SIZE);
   const photoTotal = shown.reduce((n, r) => n + r.captureCount, 0);
-
-  useEffect(() => { setPage(1); }, [tower, project]);
-  // A project or tower that no longer has captures (data reloaded, or another project chosen) must not leave
-  // a filter stuck on an empty list.
-  useEffect(() => { if (project !== 'all' && !projects.some(p => p.id === project)) setProject('all'); }, [projects, project]);
-  useEffect(() => { if (tower !== 'all' && !towers.includes(tower)) setTower('all'); }, [towers, tower]);
 
   return (
     <Box data-testid="captured-floors" sx={{ borderRadius: '16px', border: `1px solid ${P.border}`, backgroundColor: '#fff', overflow: 'hidden', mb: 3 }}>

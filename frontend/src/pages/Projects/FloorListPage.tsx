@@ -1,3 +1,4 @@
+import { useStickyPage } from '@/hooks/useStickyPage';
 import React, { useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { Box, Typography, Dialog, DialogTitle, DialogContent, DialogActions, Button, Tooltip, IconButton, TextField, Pagination, useMediaQuery, useTheme } from '@mui/material';
@@ -42,7 +43,7 @@ export default function FloorListPage() {
   const [editLabel, setEditLabel]       = useState('');
   const [addOpen, setAddOpen] = useState(false);
   const [newFloorLabel, setNewFloorLabel] = useState('');
-  const [floorPage, setFloorPage] = useState(1);
+  const [floorPage, setFloorPage] = useStickyPage(`floors:${towerId}`);
   const [importOpen, setImportOpen] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [pointsOpen, setPointsOpen] = useState(false);

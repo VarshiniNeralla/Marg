@@ -1,3 +1,4 @@
+import { useStickyPage, useStickyState } from '@/hooks/useStickyPage';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Alert, Box, Button, Chip, CircularProgress, MenuItem, Pagination, Select, Typography,
@@ -77,9 +78,9 @@ function BinRow({ item, busy, onRestore }: { item: BinItem; busy: boolean; onRes
 
 export default function RecycleBinPage() {
   const retryApiSnapshot = useWorkflowStore(s => s.retryApiSnapshot);
-  const [kind, setKind] = useState<BinFilter>('all');
-  const [sort, setSort] = useState<BinSort>('newest');
-  const [page, setPage] = useState(1);
+  const [kind, setKind] = useStickyState<BinFilter>('bin-kind', 'all');
+  const [sort, setSort] = useStickyState<BinSort>('bin-sort', 'newest');
+  const [page, setPage] = useStickyPage('bin', [kind, sort]);
   const [data, setData] = useState<BinPage | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -100,7 +101,7 @@ export default function RecycleBinPage() {
     } finally {
       setLoading(false);
     }
-  }, [kind, sort, page]);
+  }, [kind, sort, page, setPage]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -166,7 +167,7 @@ export default function RecycleBinPage() {
           <Typography sx={{ fontSize: '0.8125rem', color: P.muted }} component="label" id="bin-show-label">Show</Typography>
           <Select
             size="small" value={kind} labelId="bin-show-label" inputProps={{ 'aria-label': 'Show' }} data-testid="bin-filter"
-            onChange={e => { setKind(e.target.value as BinFilter); setPage(1); }}
+            onChange={e => { setKind(e.target.value as BinFilter); }}
             sx={{ minWidth: 170, borderRadius: '10px', fontSize: '0.875rem' }}
           >
             {FILTER_OPTIONS.map(o => (
@@ -178,7 +179,7 @@ export default function RecycleBinPage() {
           <Typography sx={{ fontSize: '0.8125rem', color: P.muted }} component="label" id="bin-sort-label">Sort by</Typography>
           <Select
             size="small" value={sort} labelId="bin-sort-label" inputProps={{ 'aria-label': 'Sort by' }} data-testid="bin-sort"
-            onChange={e => { setSort(e.target.value as BinSort); setPage(1); }}
+            onChange={e => { setSort(e.target.value as BinSort); }}
             sx={{ minWidth: 190, borderRadius: '10px', fontSize: '0.875rem' }}
           >
             {SORT_OPTIONS.map(o => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}

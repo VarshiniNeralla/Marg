@@ -1,3 +1,4 @@
+import { useStickyPage, useStickyState } from '@/hooks/useStickyPage';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Box, Button, Chip, IconButton, Pagination, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography,
@@ -27,8 +28,8 @@ function lastAnalysed(value: string | null): string {
 }
 
 function ProjectReports({ group, onDelete }: { group: ReportProjectGroup; onDelete?: (floor: FloorSummary) => void }) {
-  const [towerId, setTowerId] = useState('all');
-  const [page, setPage] = useState(1);
+  const [towerId, setTowerId] = useStickyState(`reports-tower:${group.projectId}`, 'all');
+  const [page, setPage] = useStickyPage(`reports:${group.projectId}`, towerId);
 
   const rows = useMemo(
     () => group.towers
@@ -36,8 +37,6 @@ function ProjectReports({ group, onDelete }: { group: ReportProjectGroup; onDele
       .flatMap(t => t.floors),
     [group, towerId],
   );
-  // Back to the first page when the tower filter or the data changes.
-  useEffect(() => { setPage(1); }, [towerId, group]);
   const paged = useMemo(() => pageSlice(rows, page, PAGE_SIZE), [rows, page]);
   const first = rows.length ? (paged.page - 1) * PAGE_SIZE + 1 : 0;
 

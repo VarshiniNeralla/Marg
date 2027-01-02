@@ -83,6 +83,40 @@ export interface RecoveredImportResult {
   dryRun?: boolean;
 }
 
+/** A copy running on the server: a tower into another, or the points of one floor onto other floors of its tower.
+ * All numbers are what the server has saved so far. */
+export interface TowerImportJob {
+  jobId: string;
+  kind: 'tower' | 'points';
+  /** Name of the floor the points come from ('points' only). */
+  sourceFloor: string;
+  /** Floors whose old empty points were replaced, and old points kept because they have photos ('points' only). */
+  floorsReplaced: number;
+  pinsKept: number;
+  projectId: string;
+  targetTowerId: string;
+  targetTowerName: string;
+  sourceTowerId: string;
+  sourceTowerName: string;
+  state: 'queued' | 'running' | 'completed' | 'partial' | 'failed';
+  floorsTotal: number;
+  floorsDone: number;
+  floorsCopied: number;
+  pinsCopied: number;
+  /** Points without a flat or room name, which are not copied. */
+  pinsLeftOut: number;
+  skipped: { floor: string; reason: string }[];
+  failed: { floor: string; reason: string }[];
+  /** Copied, but no longer complete when everything was checked once more at the end. */
+  changed: { floor: string; reason: string }[];
+  currentFloor: string;
+  error: string;
+  startedById: string;
+  startedByName: string;
+  createdAt: string | null;
+  finishedAt: string | null;
+}
+
 export const workflowApiService = {
   async listRecoveredPhotos(skip = 0, limit = 60, files: 'ok' | 'missing' = 'ok'): Promise<RecoveredList> {
     return getData(apiClient.get('/recovered-photos', { params: { status: 'unassigned', files, skip, limit } }));
@@ -306,24 +340,25 @@ export const workflowApiService = {
     return getData(apiClient.post(`/towers/${towerId}/remove-floor-plans`, { floorPlanIds, includeCaptured }, { timeout: 180_000 }));
   },
 
-  async importTowerLayout(targetTowerId: string, sourceTowerId: string, floorNumbers?: number[]): Promise<{
-    floors: WfFloor[];
-    floorPlans: MockFloorPlan[];
-    pins: WfCapturePin[];
-    imported: { floor: string; pins: number; note?: string }[];
-    skipped: { floor: string; reason: string }[];
-    floorsCreated: number;
-  }> {
-    return getData(apiClient.post(`/towers/${targetTowerId}/import-from/${sourceTowerId}`, floorNumbers ? { floorNumbers } : {}, { timeout: 60_000 }));
+  /** Starts copying a tower on the server and returns at once; asking twice returns the copy that is already running. */
+  async startTowerImport(sourceTowerId: string, targetTowerId: string): Promise<TowerImportJob> {
+    return getData(apiClient.post('/tower-imports', { sourceTowerId, targetTowerId }, { timeout: 60_000 }));
   },
 
-  /** Copy one floor's labelled points onto other floors (only those with a plan and no points yet). */
-  async bulkCopyPins(body: { sourceFloorId: string; sourceFloorPlanId?: string; targetFloorIds: string[]; replaceExisting?: boolean }): Promise<{
-    pins: WfCapturePin[];
-    copied: { floorId: string; floor: string; floorPlanId: string; pins: number; replaced?: number; keptWithPhotos?: number }[];
-    skipped: { floorId: string; floor: string; reason: string }[];
-  }> {
-    return getData(apiClient.post('/floor-pins/bulk-copy', body, { timeout: 60_000 }));
+  /** Starts copying the points of one floor onto others on the server and returns at once; progress: `listTowerImports`. */
+  async startPointsCopy(body: {
+    sourceFloorId: string; sourceFloorPlanId?: string; targetFloorIds: string[]; replaceExisting: boolean;
+  }): Promise<TowerImportJob> {
+    return getData(apiClient.post('/floor-pins/copy-jobs', body, { timeout: 60_000 }));
+  },
+
+  /** Ids of the old points that a replacing copy took away. */
+  async listReplacedPins(jobId: string): Promise<string[]> {
+    return getData(apiClient.get(`/floor-pins/copy-jobs/${jobId}/removed-points`, { timeout: 30_000 }));
+  },
+
+  async listTowerImports(): Promise<TowerImportJob[]> {
+    return getData(apiClient.get('/tower-imports', { timeout: 30_000 }));
   },
 
   async createDefect(defect: MockDefect): Promise<MockDefect> {

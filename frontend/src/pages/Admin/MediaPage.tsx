@@ -1,3 +1,4 @@
+import { useStickyPage, useStickyState } from '@/hooks/useStickyPage';
 import { useEffect, useMemo, useState } from 'react';
 import type React from 'react';
 import { Link } from 'react-router-dom';
@@ -100,9 +101,9 @@ export default function MediaPage() {
 
   const pageSize = 5;
 
-  const [filter, setFilter] = useState<'all' | MediaKind>('all');
-  const [page, setPage] = useState(1);
-  const [sortOrder, setSortOrder] = useState<'recent' | 'oldest'>('recent');
+  const [filter, setFilter] = useStickyState<'all' | MediaKind>('media-filter', 'all');
+  const [sortOrder, setSortOrder] = useStickyState<'recent' | 'oldest'>('media-sort', 'recent');
+  const [page, setPage] = useStickyPage('media', [filter, sortOrder]);
   const [sortAnchor, setSortAnchor] = useState<null | HTMLElement>(null);
   const [apiStats, setApiStats] = useState<MediaDashboardStats | null>(null);
 
@@ -242,9 +243,7 @@ export default function MediaPage() {
     return sortOrder === 'oldest' ? [...base].reverse() : base;
   }, [items, filter, sortOrder]);
 
-  // Reset to the first page whenever the filter/sort changes or the list shrinks below the current page.
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
-  useEffect(() => { setPage(1); }, [filter, sortOrder, pageSize]);
   const currentPage = Math.min(page, pageCount);
   const start = (currentPage - 1) * pageSize;
   const visible = filtered.slice(start, start + pageSize);

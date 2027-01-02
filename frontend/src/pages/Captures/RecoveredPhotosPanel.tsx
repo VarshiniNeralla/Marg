@@ -1,3 +1,4 @@
+import { useStickyPage, useStickyState } from '@/hooks/useStickyPage';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Pagination, TextField, Typography } from '@mui/material';
 import { colors } from '@theme/tokens';
@@ -99,12 +100,12 @@ export default function RecoveredPhotosView({
   isMobile: boolean;
   onChanged: () => void;
 }) {
-  const [page, setPage] = useState(1);
   const [items, setItems] = useState<RecoveredPhoto[]>([]);
   const [total, setTotal] = useState(0);
   const [hiddenTotal, setHiddenTotal] = useState(0);
   // Photos whose image file is gone are kept out of the list; this switches to them.
-  const [showHidden, setShowHidden] = useState(false);
+  const [showHidden, setShowHidden] = useStickyState('recovered-hidden', false);
+  const [page, setPage] = useStickyPage('recovered', [showHidden]);
   const [checking, setChecking] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -134,14 +135,14 @@ export default function RecoveredPhotosView({
       setHiddenTotal(res.hiddenTotal ?? 0);
       unchecked.current = res.uncheckedTotal ?? 0;
       // Stepped past the last page after assigning/hiding the final photo of a page.
-      if ((res.items ?? []).length === 0 && (res.total ?? 0) > 0 && p > 1) setPage(p - 1);
+      if ((res.items ?? []).length === 0 && (res.total ?? 0) > 0 && p > 1) setPage(Math.min(p - 1, Math.ceil((res.total ?? 0) / pageSize)));
     } catch {
       setItems([]);
       setTotal(0);
     } finally {
       setLoading(false);
     }
-  }, [pageSize, showHidden]);
+  }, [pageSize, showHidden, setPage]);
 
   useEffect(() => { void load(page); }, [load, page]);
 
@@ -156,10 +157,9 @@ export default function RecoveredPhotosView({
     } finally {
       setChecking(false);
     }
-    await load(1);
-    setPage(1);
+    await load(page);
     onChanged();
-  }, [load, onChanged]);
+  }, [load, page, onChanged]);
 
   useEffect(() => {
     if (!loading && unchecked.current > 0 && !checking && !autoChecked.current) {
@@ -267,7 +267,7 @@ export default function RecoveredPhotosView({
         {(hiddenTotal > 0 || showHidden) && (
           <Button
             size="small" variant={showHidden ? 'contained' : 'outlined'} color="inherit" data-testid="toggle-hidden-photos"
-            onClick={() => { setShowHidden(v => !v); setPage(1); }}
+            onClick={() => { setShowHidden(v => !v); }}
           >
             {showHidden ? 'Back to photos' : `Show hidden photos (${hiddenTotal})`}
           </Button>
